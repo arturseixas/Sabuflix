@@ -1,0 +1,291 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:sabuflix/data/addons.dart';
+import 'package:sabuflix/data/playback.dart';
+import 'package:sabuflix/data/streams.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+String fixture(String name) => File('test/fixtures/$name').readAsStringSync();
+
+/// Resposta JSON em UTF-8 (os addons mandam emoji nos nomes).
+http.Response jsonResponse(String body, [int status = 200]) =>
+    http.Response(body, status, headers: {'content-type': 'application/json; charset=utf-8'});
+
+const _original = Addon(id: 'hdhub', role: AddonRole.original, manifestUrl: 'https://orig.test/cfg/manifest.json');
+const _dubbed = Addon(id: 'frost', role: AddonRole.dubbed, manifestUrl: 'https://dub.test/usr/manifest.json');
+const _subs = Addon(id: 'subs', role: AddonRole.subtitles, manifestUrl: 'https://subs.test/manifest.json');
+
+List<StreamSource> hdhubStreams() {
+  final json = jsonDecode(fixture('hdhub_streams.json')) as Map<String, dynamic>;
+  return (json['streams'] as List)
+      .cast<Map<String, dynamic>>()
+      .map((j) => StreamSource.fromJson(j, addonId: 'hdhub', dubbed: false))
+      .whereType<StreamSource>()
+      .toList();
+}
+
+Map<String, dynamic> dubbedStream(String url, String title) => {
+  'name': 'Frost',
+  'title': title,
+  'url': url,
+  'behaviorHints': {
+    'proxyHeaders': {
+      'request': {'Referer': 'https://dub.test/'},
+    },
+  },
+};
+
+void main() {
+  group('leitura das fontes', () {
+    test('ignora avisos, doações e links externos; lê qualidade, tamanho e áudio', () {
+      final list = hdhubStreams();
+      expect(list, hasLength(18)); // 20 itens, 2 são só links de doação/Discord
+      expect(list.every((s) => s.url.startsWith('https://')), isTrue);
+
+      final r2 = list.firstWhere((s) => s.url.contains('r2.cloudflarestorage') && s.height == 1080);
+      expect(r2.sizeLabel, '3,6 GB');
+      expect(r2.hevc, isFalse);
+      expect(r2.audioLanguages, containsAll(['hi', 'en']));
+      expect(r2.audioLabel, 'Original + hindi');
+
+      final cdn = list.firstWhere((s) => s.url.endsWith('/file2'));
+      expect(cdn.height, 1080);
+      expect(cdn.sizeBytes, 4 << 30); // "[4GB]" no texto
+      expect(cdn.hevc, isTrue);
+
+      final remux = list.firstWhere((s) => s.url.contains('file9'));
+      expect(remux.remux, isTrue);
+      expect(remux.downloadOnly, isTrue);
+      expect(remux.qualityLabel, '1080p');
+    });
+
+    test('não toca torrent, YouTube nem esquemas estranhos', () {
+      StreamSource? parse(Map<String, dynamic> j) => StreamSource.fromJson(j, addonId: 'x', dubbed: false);
+      expect(parse({'infoHash': 'abc'}), isNull);
+      expect(parse({'ytId': 'abc'}), isNull);
+      expect(parse({'externalUrl': 'https://x.test'}), isNull);
+      expect(parse({'url': 'magnet:?xt=urn:btih:abc'}), isNull);
+      expect(parse({'url': 'https://cdn.test/v.m3u8'})!.isHls, isTrue);
+    });
+
+    test('lê cabeçalhos do proxyHeaders e legendas da própria fonte', () {
+      final s = StreamSource.fromJson(
+        {
+          ...dubbedStream('https://dub.test/a.m3u8', 'Filme 1080p Dublado'),
+          'subtitles': [
+            {'url': 'https://dub.test/pt.srt', 'lang': 'pob'},
+            {'url': 'nope', 'lang': 'eng'},
+          ],
+        },
+        addonId: 'frost',
+        dubbed: true,
+      )!;
+      expect(s.headers, {'Referer': 'https://dub.test/'});
+      expect(s.subtitles.single.isBrazilian, isTrue);
+      expect(s.audioLabel, 'Dublado');
+    });
+    test('FrostStream: cabeçalhos no campo "headers" e idioma no título', () {
+      final s = StreamSource.fromJson(
+        {
+          'name': 'FrostStream 720p',
+          'title': '🎬 Breaking Bad\n🥏 T01·E01\n🍃 MyEmbed\n🌎 Português',
+          'url': 'https://froststream.cc/series/v1.abc',
+          'behaviorHints': {'notWebReady': true, 'bingeGroup': 'myembed-serie-1396'},
+          'headers': {'Referer': 'https://embed.test/', 'User-Agent': 'Mozilla/5.0'},
+        },
+        addonId: 'froststream',
+        dubbed: true,
+      )!;
+      expect(s.headers, {'Referer': 'https://embed.test/', 'User-Agent': 'Mozilla/5.0'});
+      expect(s.height, 720);
+      expect(s.hasPortugueseAudio, isTrue);
+      expect(s.bingeGroup, 'myembed-serie-1396');
+    });
+  });
+
+  group('escolha automática', () {
+    test('legendado: 1080p leve na frente; remux, 4K enorme e "download only" no fim', () {
+      final ranked = rankSources(hdhubStreams(), AudioMode.legendado);
+      final first = ranked.first;
+      expect(first.height, 1080);
+      expect(first.sizeBytes! < 5 * (1 << 30), isTrue);
+      expect(first.downloadOnly, isFalse);
+      final last = ranked.last;
+      expect(last.downloadOnly || last.remux, isTrue);
+      expect(ranked.indexWhere((s) => s.remux), greaterThan(ranked.length - 5));
+    });
+
+    test('dublado: fontes dubladas na frente, originais como reserva', () {
+      final dub = StreamSource.fromJson(
+        dubbedStream('https://dub.test/a', 'Filme 720p'),
+        addonId: 'frost',
+        dubbed: true,
+      )!;
+      final ranked = rankSources([...hdhubStreams(), dub], AudioMode.dublado);
+      expect(ranked.first, dub);
+      expect(rankSources([...hdhubStreams(), dub], AudioMode.legendado).last, dub);
+    });
+
+    test('legendado de filme estrangeiro evita arquivo só com áudio em hindi', () {
+      final hindiOnly = StreamSource.fromJson(
+        {'name': 'X 1080p', 'description': 'Hindi', 'url': 'https://a.test/1'},
+        addonId: 'x',
+        dubbed: false,
+      )!;
+      final dual = StreamSource.fromJson(
+        {'name': 'X 720p', 'description': 'Hindi + English', 'url': 'https://a.test/2'},
+        addonId: 'x',
+        dubbed: false,
+      )!;
+      expect(rankSources([hindiOnly, dual], AudioMode.legendado).first, dual);
+      expect(rankSources([hindiOnly, dual], AudioMode.legendado, indianTitle: true).first, hindiOnly);
+    });
+
+    test('legendas: pt-BR, depois pt, depois inglês; outras somem', () {
+      final sorted = sortSubtitles([
+        const SubtitleSource(url: 'https://s/1', lang: 'eng'),
+        const SubtitleSource(url: 'https://s/2', lang: 'spa'),
+        const SubtitleSource(url: 'https://s/3', lang: 'por'),
+        const SubtitleSource(url: 'https://s/4', lang: 'pob'),
+        const SubtitleSource(url: 'https://s/4', lang: 'pob'),
+      ]);
+      expect(sorted.map((s) => s.url), ['https://s/4', 'https://s/3', 'https://s/1']);
+    });
+  });
+
+  group('manifesto', () {
+    test('respeita tipos e prefixos de id', () {
+      final m = AddonManifest.fromJson(jsonDecode(fixture('hdhub_manifest.json')) as Map<String, dynamic>);
+      expect(m.supports('stream', 'movie', 'tt0816692'), isTrue);
+      expect(m.supports('stream', 'series', 'tt0903747:1:1'), isTrue);
+      expect(m.supports('stream', 'movie', 'yt:abc'), isFalse);
+      expect(m.supports('subtitles', 'movie', 'tt0816692'), isFalse);
+      expect(m.supports('stream', 'tv', 'tt1'), isFalse);
+    });
+  });
+
+  group('plano de reprodução', () {
+    late List<Uri> requested;
+    late Set<String> deadLinks;
+
+    Playback playback({bool dubbedHasStreams = true}) {
+      requested = [];
+      final client = MockClient((req) async {
+        requested.add(req.url);
+        final url = req.url.toString();
+        if (url == 'https://orig.test/cfg/manifest.json') return http.Response(fixture('hdhub_manifest.json'), 200);
+        if (url == 'https://dub.test/usr/manifest.json') return http.Response('{"error":"Acesso negado."}', 403);
+        if (url == 'https://subs.test/manifest.json') {
+          return http.Response(
+            jsonEncode({
+              'resources': ['subtitles'],
+              'types': ['movie', 'series'],
+              'idPrefixes': ['tt'],
+            }),
+            200,
+          );
+        }
+        if (url.startsWith('https://orig.test/cfg/stream/movie/tt0816692')) {
+          return jsonResponse(fixture('hdhub_streams.json'));
+        }
+        if (url.startsWith('https://dub.test/usr/stream/movie/tt0816692')) {
+          return http.Response(
+            jsonEncode({
+              'streams': dubbedHasStreams ? [dubbedStream('https://dub.test/v/1.m3u8', 'Interstellar 1080p')] : [],
+            }),
+            200,
+          );
+        }
+        if (url.startsWith('https://subs.test/subtitles/movie/tt0816692')) {
+          return http.Response(
+            jsonEncode({
+              'subtitles': [
+                {'id': '1', 'url': 'https://subs.test/f/1.srt', 'lang': 'eng'},
+                {'id': '2', 'url': 'https://subs.test/f/2.srt', 'lang': 'pob'},
+              ],
+            }),
+            200,
+          );
+        }
+        // Teste de link (Range: bytes=0-1).
+        if (req.headers['Range'] == 'bytes=0-1') {
+          if (deadLinks.any(url.contains)) return http.Response('<Error>expired</Error>', 403);
+          return http.Response('xx', 206, headers: {'content-type': 'video/x-matroska'});
+        }
+        return http.Response('{}', 404);
+      });
+      return Playback(
+        client: AddonClient(client: client, addons: const [_original, _dubbed, _subs]),
+      );
+    }
+
+    setUp(() {
+      deadLinks = {};
+      SharedPreferences.setMockInitialValues({});
+    });
+
+    test('legendado: pula o link expirado e deixa ele como última reserva', () async {
+      final p = playback();
+      final ranked = rankSources(hdhubStreams(), AudioMode.legendado);
+      deadLinks = {ranked.first.url};
+      final plan = await p.resolve('movie', 'tt0816692', mode: AudioMode.legendado);
+      expect(plan.effective, AudioMode.legendado);
+      expect(plan.sources.first, ranked[1]);
+      expect(plan.verified, {ranked[1].url});
+      expect(plan.sources.last, ranked.first);
+      expect(plan.subtitles.first.lang, 'pob');
+      // Manifesto do dublado não carregou, mas a busca de fontes foi feita mesmo assim.
+      expect(requested.any((u) => u.host == 'dub.test' && u.path.contains('/stream/')), isTrue);
+    });
+
+    test('dublado: usa a fonte dublada com os cabeçalhos dela', () async {
+      final plan = await playback().resolve('movie', 'tt0816692', mode: AudioMode.dublado);
+      expect(plan.effective, AudioMode.dublado);
+      expect(plan.dubbedUnavailable, isFalse);
+      expect(plan.sources.first.url, 'https://dub.test/v/1.m3u8');
+      expect(plan.sources.first.headers['Referer'], 'https://dub.test/');
+    });
+
+    test('dublado sem dublagem cai no legendado e avisa', () async {
+      final plan = await playback(dubbedHasStreams: false).resolve('movie', 'tt0816692', mode: AudioMode.dublado);
+      expect(plan.effective, AudioMode.legendado);
+      expect(plan.dubbedUnavailable, isTrue);
+      expect(plan.sources.first.height, 1080);
+    });
+
+    test('escolha manual vai primeiro, sem teste', () async {
+      final p = playback();
+      final pick = hdhubStreams().firstWhere((s) => s.height == 720);
+      final plan = await p.resolve('movie', 'tt0816692', mode: AudioMode.legendado, preferred: pick);
+      expect(plan.sources.first, pick);
+      expect(plan.sources.where((s) => s == pick), hasLength(1));
+      expect(requested.where((u) => u.toString() == pick.url), isEmpty);
+    });
+
+    test('sem nenhuma fonte, o plano vem vazio', () async {
+      final plan = await playback().resolve('movie', 'tt9999999', mode: AudioMode.legendado);
+      expect(plan.isEmpty, isTrue);
+    });
+
+    test('progresso: retoma no meio, some ao terminar e lembra o episódio', () async {
+      SharedPreferences.setMockInitialValues({});
+      final p = playback();
+      await p.load();
+      p.saveProgress('tt1:1:2', const Duration(minutes: 10), const Duration(minutes: 45), seriesId: 'tt1');
+      expect(p.progress('tt1:1:2')!.resumable, isTrue);
+      expect(p.lastEpisode('tt1'), 'tt1:1:2');
+      p.saveProgress('tt1:1:2', const Duration(minutes: 44), const Duration(minutes: 45), seriesId: 'tt1');
+      expect(p.progress('tt1:1:2'), isNull);
+
+      p.setMode(AudioMode.dublado);
+      final reloaded = playback();
+      await reloaded.load();
+      expect(reloaded.mode, AudioMode.dublado);
+      expect(reloaded.lastEpisode('tt1'), 'tt1:1:2');
+    });
+  });
+}

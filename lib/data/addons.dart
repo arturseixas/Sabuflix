@@ -1,0 +1,184 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import 'streams.dart';
+
+/// Papel de cada addon no app. O usuário não vê addons: vê "Legendado" e "Dublado".
+enum AddonRole { original, dubbed, subtitles }
+
+/// Um addon no formato do Stremio, identificado pela URL do manifesto.
+class Addon {
+  const Addon({required this.id, required this.manifestUrl, required this.role});
+  final String id;
+  final String manifestUrl;
+  final AddonRole role;
+
+  String get baseUrl => manifestUrl.replaceFirst(RegExp(r'/manifest\.json$'), '');
+
+  /// Addons usados pelo app.
+  static const defaults = [
+    // Fontes no idioma original (configurado para 2160p, 1080p e 720p, do maior para o menor).
+    Addon(
+      id: 'hdhub',
+      role: AddonRole.original,
+      manifestUrl: 'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9/manifest.json',
+    ),
+    // Fontes dubladas em português.
+    Addon(
+      id: 'froststream',
+      role: AddonRole.dubbed,
+      manifestUrl: 'https://froststream.cc/usr_f61423de104107a1ef57/manifest.json',
+    ),
+    // Legendas (OpenSubtitles, o addon de legendas oficial do Stremio).
+    Addon(
+      id: 'opensubtitles',
+      role: AddonRole.subtitles,
+      manifestUrl: 'https://opensubtitles-v3.strem.io/manifest.json',
+    ),
+  ];
+}
+
+/// O que o manifesto de um addon diz que ele atende.
+class AddonManifest {
+  const AddonManifest({this.resources = const {}, this.types = const {}, this.idPrefixes});
+
+  /// recurso → (tipos, prefixos) quando o manifesto detalha por recurso.
+  final Map<String, (Set<String>?, List<String>?)> resources;
+  final Set<String> types;
+  final List<String>? idPrefixes;
+
+  factory AddonManifest.fromJson(Map<String, dynamic> j) {
+    Set<String> strSet(dynamic v) => v is List ? v.map((e) => '$e').toSet() : <String>{};
+    List<String>? strList(dynamic v) => v is List ? v.map((e) => '$e').toList() : null;
+    final resources = <String, (Set<String>?, List<String>?)>{};
+    if (j['resources'] is List) {
+      for (final r in j['resources'] as List) {
+        if (r is String) {
+          resources[r] = (null, null);
+        } else if (r is Map && r['name'] is String) {
+          resources[r['name'] as String] = (r['types'] is List ? strSet(r['types']) : null, strList(r['idPrefixes']));
+        }
+      }
+    }
+    return AddonManifest(resources: resources, types: strSet(j['types']), idPrefixes: strList(j['idPrefixes']));
+  }
+
+  bool supports(String resource, String type, String id) {
+    final r = resources[resource];
+    if (r == null) return false;
+    final types = r.$1 ?? this.types;
+    if (types.isNotEmpty && !types.contains(type)) return false;
+    final prefixes = r.$2 ?? idPrefixes;
+    if (prefixes != null && prefixes.isNotEmpty && !prefixes.any(id.startsWith)) return false;
+    return true;
+  }
+}
+
+/// Cliente dos addons de fontes e legendas.
+///
+/// Endpoints do protocolo:
+///   /manifest.json
+///   /stream/{type}/{id}.json      → { streams: [...] }
+///   /subtitles/{type}/{id}.json   → { subtitles: [...] }
+/// Para episódios, o id é "tt0903747:1:1" (série:temporada:episódio).
+class AddonClient {
+  AddonClient({http.Client? client, this.addons = Addon.defaults}) : _client = client ?? http.Client();
+
+  static final instance = AddonClient();
+
+  final List<Addon> addons;
+  final http.Client _client;
+  final _manifests = <String, Future<AddonManifest?>>{};
+  final _cache = <String, (DateTime, Future<dynamic>)>{};
+
+  /// Links assinados das fontes expiram em poucas horas; a lista vale por pouco tempo.
+  static const _ttl = Duration(minutes: 20);
+
+  Iterable<Addon> byRole(AddonRole role) => addons.where((a) => a.role == role);
+
+  Future<AddonManifest?> manifest(Addon addon) => _manifests.putIfAbsent(addon.id, () async {
+    try {
+      final json = await _getJson(addon.manifestUrl, cache: false);
+      if (json is Map<String, dynamic> && json['resources'] != null) return AddonManifest.fromJson(json);
+    } catch (_) {}
+    _manifests.remove(addon.id); // tenta de novo na próxima vez
+    return null;
+  });
+
+  /// O manifesto evita pedidos inúteis; se ele não carregar, pergunta mesmo assim.
+  Future<bool> _supports(Addon addon, String resource, String type, String id) async {
+    final m = await manifest(addon);
+    return m == null || m.supports(resource, type, id);
+  }
+
+  /// Fontes tocáveis de um addon. Nunca lança: addon fora do ar vira lista vazia.
+  Future<List<StreamSource>> streams(Addon addon, String type, String id) async {
+    try {
+      if (!await _supports(addon, 'stream', type, id)) return const [];
+      final json = await _getJson('${addon.baseUrl}/stream/$type/${Uri.encodeComponent(id)}.json');
+      final list = json is Map && json['streams'] is List ? json['streams'] as List : const [];
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map((j) => StreamSource.fromJson(j, addonId: addon.id, dubbed: addon.role == AddonRole.dubbed))
+          .whereType<StreamSource>()
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<List<SubtitleSource>> subtitles(Addon addon, String type, String id) async {
+    try {
+      if (!await _supports(addon, 'subtitles', type, id)) return const [];
+      final json = await _getJson('${addon.baseUrl}/subtitles/$type/${Uri.encodeComponent(id)}.json');
+      final list = json is Map && json['subtitles'] is List ? json['subtitles'] as List : const [];
+      return list.map(SubtitleSource.fromJson).whereType<SubtitleSource>().toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<dynamic> _getJson(String url, {bool cache = true}) {
+    final hit = _cache[url];
+    if (cache && hit != null && DateTime.now().difference(hit.$1) < _ttl) return hit.$2;
+    final future = () async {
+      final res = await _client.get(Uri.parse(url)).timeout(const Duration(seconds: 25));
+      if (res.statusCode != 200) throw http.ClientException('HTTP ${res.statusCode}', Uri.parse(url));
+      return jsonDecode(utf8.decode(res.bodyBytes));
+    }();
+    if (cache) {
+      _cache[url] = (DateTime.now(), future);
+      future.catchError((_) {
+        _cache.remove(url);
+        return null;
+      });
+    }
+    return future;
+  }
+
+  /// Confere se o link responde com vídeo, pedindo só o primeiro byte.
+  /// Pega links expirados (403), removidos (404) e páginas HTML no lugar do arquivo.
+  Future<bool> probe(StreamSource s, {Duration timeout = const Duration(seconds: 8)}) async {
+    StreamSubscription<List<int>>? sub;
+    try {
+      final req = http.Request('GET', Uri.parse(s.url))
+        ..followRedirects = true
+        ..maxRedirects = 8
+        ..headers.addAll({'Range': 'bytes=0-1', ...s.headers});
+      final res = await _client.send(req).timeout(timeout);
+      sub = res.stream.listen(null, onError: (_) {});
+      if (res.statusCode != 200 && res.statusCode != 206) return false;
+      final type = (res.headers['content-type'] ?? '').toLowerCase();
+      if (type.contains('text/html') || type.contains('application/json') || (type.contains('xml') && !s.isHls)) {
+        return false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      unawaited(sub?.cancel());
+    }
+  }
+}

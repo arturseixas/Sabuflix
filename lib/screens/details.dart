@@ -6,9 +6,12 @@ import '../core/theme.dart';
 import '../data/cinemeta.dart';
 import '../data/library.dart';
 import '../data/models.dart';
+import '../data/playback.dart';
 import '../widgets/actions.dart';
 import '../widgets/common.dart';
+import '../widgets/playback_ui.dart';
 import '../widgets/posters.dart';
+import 'player.dart';
 
 class DetailsScreen extends StatefulWidget {
   const DetailsScreen({super.key, required this.preview});
@@ -22,7 +25,13 @@ class _DetailsScreenState extends State<DetailsScreen> {
   late Future<MetaDetail> _future = _load();
   final _scroll = ScrollController();
 
-  Future<MetaDetail> _load() => Cinemeta.instance.meta(widget.preview.type, widget.preview.id);
+  Future<MetaDetail> _load() async {
+    final detail = await Cinemeta.instance.meta(widget.preview.type, widget.preview.id);
+    // Busca as fontes já agora, para o "Assistir" começar sem espera.
+    final target = nextEpisode(detail);
+    Playback.instance.prefetch(detail.preview.type, target?.id ?? detail.preview.id);
+    return detail;
+  }
 
   @override
   void initState() {
@@ -201,11 +210,39 @@ class _Top extends StatelessWidget {
   }
 }
 
+/// Episódio para o botão principal de uma série: o que estava em andamento,
+/// o seguinte ao último terminado, ou o primeiro.
+Episode? nextEpisode(MetaDetail d) {
+  if (d.episodes.isEmpty) return null;
+  final regular = d.episodes.where((e) => e.season > 0).toList();
+  final pool = regular.isEmpty ? d.episodes : regular;
+  final last = Playback.instance.lastEpisode(d.preview.id);
+  final i = last == null ? -1 : pool.indexWhere((e) => e.id == last);
+  if (i < 0) return pool.first;
+  if (Playback.instance.progress(last!) != null) return pool[i];
+  return i + 1 < pool.length ? pool[i + 1] : pool[i];
+}
+
+bool _isIndian(MetaDetail? d) => d?.country?.toLowerCase().contains('india') ?? false;
+
 class _Header extends StatelessWidget {
   const _Header({required this.meta, required this.detail, required this.loading});
   final MetaPreview meta;
   final MetaDetail? detail;
   final bool loading;
+
+  Future<void> _versions(BuildContext context, MetaDetail d) async {
+    final ep = nextEpisode(d);
+    final choice = await showVersionsSheet(
+      context,
+      type: meta.type,
+      videoId: ep?.id ?? meta.id,
+      indianTitle: _isIndian(d),
+      currentUrl: null,
+    );
+    if (choice == null || !context.mounted) return;
+    await openPlayer(context, meta, episode: ep, preferred: choice.source, indianTitle: _isIndian(d));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -229,25 +266,70 @@ class _Header extends StatelessWidget {
           size: 13,
         ),
         const SizedBox(height: 22),
+        ListenableBuilder(
+          listenable: Playback.instance,
+          builder: (context, _) {
+            final ep = d == null ? null : nextEpisode(d);
+            final videoId = ep?.id ?? meta.id;
+            final progress = Playback.instance.progress(videoId);
+            final resume = progress != null && progress.resumable;
+            final epLabel = ep == null ? '' : ' T${ep.season}:E${ep.number}';
+            final canPlay = d != null && (!meta.isSeries || ep != null);
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SxButton(
+                  label: loading ? 'Carregando…' : '${resume ? 'Continuar' : 'Assistir'}$epLabel',
+                  icon: Icons.play_arrow_rounded,
+                  expand: true,
+                  onTap: canPlay ? () => openPlayer(context, meta, episode: ep, indianTitle: _isIndian(d)) : null,
+                ),
+                if (resume) ...[
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(2),
+                    child: LinearProgressIndicator(
+                      value: progress.fraction,
+                      minHeight: 2.5,
+                      backgroundColor: Sx.hairline,
+                      color: Sx.textPrimary,
+                    ),
+                  ),
+                ],
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 12),
         Row(
           children: [
             Expanded(
-              child: SxButton(
-                label: loading ? 'Carregando…' : (trailer != null ? 'Assistir trailer' : 'Sem trailer'),
-                icon: Icons.play_arrow_rounded,
-                expand: true,
-                onTap: trailer == null ? null : () => playTrailer(context, trailer),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: AudioModeToggle(compact: MediaQuery.sizeOf(context).width < 420),
+                ),
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 8),
+            if (trailer != null) ...[
+              _RoundAction(icon: Icons.movie_outlined, tooltip: 'Trailer', onTap: () => playTrailer(context, trailer)),
+              const SizedBox(width: 8),
+            ],
+            _RoundAction(
+              icon: Icons.tune_rounded,
+              tooltip: 'Versões',
+              onTap: d == null ? null : () => _versions(context, d),
+            ),
+            const SizedBox(width: 8),
             ListenableBuilder(
               listenable: Library.instance,
               builder: (context, _) {
                 final inList = Library.instance.contains(meta);
-                return SxButton(
-                  label: '',
+                return _RoundAction(
                   icon: inList ? Icons.check_rounded : Icons.add_rounded,
-                  kind: SxButtonKind.outline,
+                  tooltip: inList ? 'Remover da lista' : 'Adicionar à lista',
                   onTap: () => toggleMyList(context, meta),
                 );
               },
@@ -267,6 +349,31 @@ class _Header extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Botão redondo de contorno fino (trailer, versões, lista).
+class _RoundAction extends StatelessWidget {
+  const _RoundAction({required this.icon, required this.tooltip, required this.onTap});
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: tooltip,
+    child: Opacity(
+      opacity: onTap == null ? 0.4 : 1,
+      child: Material(
+        color: const Color(0x0DFFFFFF),
+        shape: const CircleBorder(side: BorderSide(color: Sx.strong)),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox.square(dimension: 40, child: Icon(icon, size: 19, color: Sx.textPrimary)),
+        ),
+      ),
+    ),
+  );
 }
 
 class _Body extends StatelessWidget {
@@ -375,7 +482,7 @@ class _EpisodesState extends State<_Episodes> {
           ),
         ),
         const SizedBox(height: 16),
-        for (final e in visible) _EpisodeTile(episode: e),
+        for (final e in visible) _EpisodeTile(episode: e, detail: widget.detail),
         if (eps.length > visible.length)
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
@@ -392,8 +499,9 @@ class _EpisodesState extends State<_Episodes> {
 }
 
 class _EpisodeTile extends StatelessWidget {
-  const _EpisodeTile({required this.episode});
+  const _EpisodeTile({required this.episode, required this.detail});
   final Episode episode;
+  final MetaDetail detail;
 
   static const _months = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 
@@ -401,72 +509,87 @@ class _EpisodeTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final e = episode;
     final date = e.released == null ? null : '${e.released!.day} ${_months[e.released!.month - 1]} ${e.released!.year}';
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: SizedBox(
-              width: 132,
-              child: AspectRatio(
-                aspectRatio: 16 / 9,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    NetImage(e.thumbnail),
-                    Align(
-                      alignment: Alignment.bottomLeft,
-                      child: Container(
-                        margin: const EdgeInsets.all(6),
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: const Color(0xB3000000),
-                          borderRadius: BorderRadius.circular(4),
+    final progress = Playback.instance.progress(e.id);
+    return InkWell(
+      onTap: () => openPlayer(context, detail.preview, episode: e, indianTitle: _isIndian(detail)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: SizedBox(
+                width: 132,
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      NetImage(e.thumbnail),
+                      const Center(child: Icon(Icons.play_circle_outline_rounded, color: Color(0xCCFFFFFF), size: 30)),
+                      if (progress != null)
+                        Align(
+                          alignment: Alignment.bottomCenter,
+                          child: LinearProgressIndicator(
+                            value: progress.fraction,
+                            minHeight: 2.5,
+                            backgroundColor: const Color(0x55000000),
+                            color: Sx.textPrimary,
+                          ),
                         ),
-                        child: Text(
-                          'E${e.number.toString().padLeft(2, '0')}',
-                          style: Sx.ui(size: 10, weight: FontWeight.w600),
+                      Align(
+                        alignment: Alignment.bottomLeft,
+                        child: Container(
+                          margin: const EdgeInsets.all(6),
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xB3000000),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            'E${e.number.toString().padLeft(2, '0')}',
+                            style: Sx.ui(size: 10, weight: FontWeight.w600),
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  e.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Sx.ui(size: 13.5, weight: FontWeight.w600),
-                ),
-                if (date != null) ...[
-                  const SizedBox(height: 3),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Text(
-                    date,
-                    style: Sx.ui(size: 11, color: Sx.textMuted, weight: FontWeight.w400),
-                  ),
-                ],
-                if (e.overview != null) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    e.overview!,
-                    maxLines: 3,
+                    e.title,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: Sx.prose(size: 12.5, color: Sx.textSecondary, height: 1.5),
+                    style: Sx.ui(size: 13.5, weight: FontWeight.w600),
                   ),
+                  if (date != null) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      date,
+                      style: Sx.ui(size: 11, color: Sx.textMuted, weight: FontWeight.w400),
+                    ),
+                  ],
+                  if (e.overview != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      e.overview!,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: Sx.prose(size: 12.5, color: Sx.textSecondary, height: 1.5),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

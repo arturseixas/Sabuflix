@@ -1,0 +1,160 @@
+{
+ "streams": [
+  {
+   "name": "🌟 Donation needed.",
+   "description": "Click here to donate to hdhub to keep the project alive.",
+   "externalUrl": "https://hdhub.thevolecitor.qzz.io/donation.html"
+  },
+  {
+   "name": "💬 Join the Discord server",
+   "description": "Get latest updates, early access to new features, or just get support.",
+   "externalUrl": "https://discord.gg/wYdkgKuNGV"
+  },
+  {
+   "name": "4KHDHub 1080p",
+   "description": "[PixelDrain] [💾 4.28 GB] Interstellar (2014) IMAX 1080p BluRay 10bit HEVC [Hindi DDP 5.1 + English AAC 5.1] x265 (PSA-LUMiX).\nHindi DDP 5.1 + English AAC 5.1\npixeldrain | 4KHDHub",
+   "url": "https://pixeldrain.dev/file1",
+   "behaviorHints": {
+    "notWebReady": true,
+    "videoSize": 4595615007
+   }
+  },
+  {
+   "name": "HdHub\nHubCDN",
+   "description": "[HLS Stream] 1080p 10bit HEVC [4GB]\n4GB",
+   "url": "https://video-downloads.googleusercontent.com/file2"
+  },
+  {
+   "name": "HdHub\nHubCDN",
+   "description": "[HLS Stream] 1080p Links [3.6GB]\n3.6GB",
+   "url": "https://video-downloads.googleusercontent.com/file3"
+  },
+  {
+   "name": "HdHub 1080p",
+   "description": "[FSLv2] [💾 3.6GB] Interstellar.2014.1080p.iMAX.BluRay.Hindi.ORG.5.1-English.5.1.ESub.x264-HDHub4u.Tv.mkv\nHindi\nFSLv2 | HdHub",
+   "url": "https://1c8e2ebb17c55ccc855414dc97ed1e80.r2.cloudflarestorage.com/file4",
+   "behaviorHints": {
+    "notWebReady": true,
+    "videoSize": 3865470566
+   }
+  },
+  {
+   "name": "HdHub\nHubCDN",
+   "description": "[HLS Stream] 720p 10bit HEVC [1.7GB]\n1.7GB",
+   "url": "https://video-downloads.googleusercontent.com/file5"
+  },
+  {
+   "name": "HdHub 720p",
+   "description": "[FSLv2] [💾 1.7GB] Interstellar.2014.720p.10Bit.iMAX.BluRay.Hindi.ORG.5.1-English.5.1.HEVC.x265-HDHub4u.Tv.mkv\nHindi\nFSLv2 | HdHub",
+   "url": "https://556138dca7367763ed46eecaa4284eca.r2.cloudflarestorage.com/file6",
+   "behaviorHints": {
+    "notWebReady": true,
+    "videoSize": 1825361101
+   }
+  },
+  {
+   "name": "HdHub\nHubCDN",
+   "description": "[HLS Stream] 720p Links [1.5GB]\n1.5GB",
+   "url": "https://video-downloads.googleusercontent.com/file7"
+  },
+  {
+   "name": "HdHub 720p",
+   "description": "[FSLv2] [💾 1.5GB] Interstellar.2014.720p.iMAX.BluRay.Hindi.ORG.5.1-English.5.1.ESub.x264-HDHub4u.Tv.mkv\nHindi\nFSLv2 | HdHub",
+   "url": "https://1e944b5039411ad4aa3552df9a08743d.r2.cloudflarestorage.com/file8",
+   "behaviorHints": {
+    "notWebReady": true,
+    "videoSize": 1610612736
+   }
+  },
+  {
+   "name": "4KHDHub 1080p",
+   "description": "[10Gbps Download Only] [💾 34.07 GB] Interstellar (2014) IMAX 1080p BluRay REMUX AVC [Hindi DDP 5.1 + English DTS-HD MA 5.1] x264 (ATELiE\nRemux | Hindi\n10Gbps Download Only | 4KHDHub",
+   "url": "https://pixel.hubcloud.mov/file9?id=x",
+   "behaviorHints": {
+    "notWebReady": true,
+    "videoSize": 36582383944
+   }
+  },
+  {
+   "name": "4KHDHub 1080p",
+   "description": "[10Gbps Download Only] [💾 24.75 GB] Interstellar (2014) IMAX 1080p UHD BluRay DV HDR 10bit HEVC [Hindi DDP 5.1 + English DDP 5.1] x265 (\nHDR DV | Hindi DDP 5.1 + English DDP 5.1\n10Gbps Download Only | 4KHDHub",
+   "url": "https://pixel.hubcloud.mov/file10?id=x",
+   "behaviorHints": {
+    "notWebReady": true,
+    "videoSize": 26575110144
+   }
+  },
+  {
+   "name": "4KHDHub 1080p",
+   "description": "[10Gbps Download Only] [💾 21.5 GB] Interstellar (2014) IMAX 1080p BluRay [Hindi DDP 5.1 + English DDP 5.1] x264 (SoP-LUMiX).mkv\nHindi DDP 5.1 + English DDP 5.1\n10Gbps Download Only | 4KHDHub",
+   "url": "https://pixel.hubcloud.mov/file11?id=x",
+   "behaviorHints": {
+    "notWebReady": true,
+    "videoSize": 23085449216
+   }
+  },
+  {
+   "name": "4KHDHub 1080p",
+   "description": "[10Gbps Download Only] [💾 13.99 GB] Interstellar (2014) IMAX 1080p BluRay 10bit HEVC [Hindi DDP 5.1 + English DDP 5.1] x265 (WiKi-LUMiX)\nHindi DDP 5.1 + English DDP 5.1\n10Gbps Download Only | 4KHDHub",
+   "url": "https://gpdl.hubcloud.mov/file12?id=x",
+   "behaviorHints": {
+    "notWebReady": true,
+    "videoSize": 15021648118
+   }
+  },
+  {
+   "name": "4KHDHub 1080p",
+   "description": "[10Gbps Download Only] [💾 9.47 GB] Interstellar (2014) IMAX 1080p BluRay 10bit HEVC [Hindi DDP 5.1 + English DDP 5.1] x265 (DarQ HONE-L\nHindi DDP 5.1 + English DDP 5.1\n10Gbps Download Only | 4KHDHub",
+   "url": "https://gpdl.hubcloud.mov/file13?id=x",
+   "behaviorHints": {
+    "notWebReady": true,
+    "videoSize": 10168335073
+   }
+  },
+  {
+   "name": "4KHDHub 1080p",
+   "description": "[10Gbps Download Only] [💾 4.28 GB] Interstellar (2014) IMAX 1080p BluRay 10bit HEVC [Hindi DDP 5.1 + English AAC 5.1] x265 (PSA-LUMiX).\nHindi DDP 5.1 + English AAC 5.1\n10Gbps Download Only | 4KHDHub",
+   "url": "https://gpdl.hubcloud.mov/file14?id=x",
+   "behaviorHints": {
+    "notWebReady": true,
+    "videoSize": 4595615007
+   }
+  },
+  {
+   "name": "HdHub 1080p",
+   "description": "[10Gbps Download Only] [💾 3.6GB] Interstellar.2014.1080p.iMAX.BluRay.Hindi.ORG.5.1-English.5.1.ESub.x264-HDHub4u.Tv.mkv\nHindi\n10Gbps Download Only | HdHub",
+   "url": "https://gpdl.hubcloud.mov/file15?id=x",
+   "behaviorHints": {
+    "notWebReady": true,
+    "videoSize": 3865470566
+   }
+  },
+  {
+   "name": "HdHub 1080p",
+   "description": "[10Gbps Download Only] [💾 4.06 GB] Interstellar.2014.1080p.10Bit.iMAX.BluRay.Hindi.ORG.5.1-English.5.1.HEVC.x265-HDHub4u.Tv.mkv\nHindi\n10Gbps Download Only | HdHub",
+   "url": "https://pixel.hubcloud.mov/file16?id=x",
+   "behaviorHints": {
+    "notWebReady": true,
+    "videoSize": 4359391805
+   }
+  },
+  {
+   "name": "HdHub 720p",
+   "description": "[10Gbps Download Only] [💾 1.5GB] Interstellar.2014.720p.iMAX.BluRay.Hindi.ORG.5.1-English.5.1.ESub.x264-HDHub4u.Tv.mkv\nHindi\n10Gbps Download Only | HdHub",
+   "url": "https://gpdl.hubcloud.mov/file17?id=x",
+   "behaviorHints": {
+    "notWebReady": true,
+    "videoSize": 1610612736
+   }
+  },
+  {
+   "name": "HdHub 720p",
+   "description": "[10Gbps Download Only] [💾 1.7GB] Interstellar.2014.720p.10Bit.iMAX.BluRay.Hindi.ORG.5.1-English.5.1.HEVC.x265-HDHub4u.Tv.mkv\nHindi\n10Gbps Download Only | HdHub",
+   "url": "https://pixel.hubcloud.mov/file18?id=x",
+   "behaviorHints": {
+    "notWebReady": true,
+    "videoSize": 1825361101
+   }
+  }
+ ]
+}

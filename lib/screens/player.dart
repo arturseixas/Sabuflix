@@ -1,0 +1,710 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+
+import '../core/theme.dart';
+import '../data/playback.dart';
+import '../data/models.dart';
+import '../data/streams.dart';
+import '../widgets/common.dart';
+import '../widgets/playback_ui.dart';
+
+/// Abre o player em tela cheia. Para séries, passe o [episode].
+Future<void> openPlayer(
+  BuildContext context,
+  MetaPreview meta, {
+  Episode? episode,
+  StreamSource? preferred,
+  bool indianTitle = false,
+}) {
+  return Navigator.of(context).push(
+    PageRouteBuilder<void>(
+      transitionDuration: const Duration(milliseconds: 220),
+      pageBuilder: (_, _, _) =>
+          PlayerScreen(meta: meta, episode: episode, preferred: preferred, indianTitle: indianTitle),
+      transitionsBuilder: (_, a, _, child) => FadeTransition(opacity: a, child: child),
+    ),
+  );
+}
+
+class PlayerScreen extends StatefulWidget {
+  const PlayerScreen({super.key, required this.meta, this.episode, this.preferred, this.indianTitle = false});
+  final MetaPreview meta;
+  final Episode? episode;
+  final StreamSource? preferred;
+  final bool indianTitle;
+
+  String get videoId => episode?.id ?? meta.id;
+
+  @override
+  State<PlayerScreen> createState() => _PlayerScreenState();
+}
+
+class _PlayerScreenState extends State<PlayerScreen> {
+  late final Player _player = Player(
+    configuration: const PlayerConfiguration(title: 'Sabuflix', bufferSize: 96 * 1024 * 1024),
+  );
+  late final VideoController _video = VideoController(_player);
+  final _subs = <StreamSubscription<dynamic>>[];
+
+  PlaybackPlan? _plan;
+  int _index = 0;
+  int _generation = 0; // invalida timers e eventos de tentativas anteriores
+  bool _started = false;
+  bool _tracksApplied = false;
+  String? _fatal;
+  String? _notice;
+  Duration _lastPosition = Duration.zero;
+  Timer? _watchdog;
+  Timer? _stallTimer;
+  Timer? _saveTimer;
+  Timer? _noticeTimer;
+
+  StreamSource? get _current => _plan == null || _index >= _plan!.sources.length ? null : _plan!.sources[_index];
+
+  @override
+  void initState() {
+    super.initState();
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+    _configureMpv();
+
+    final s = _player.stream;
+    _subs.addAll([
+      s.duration.listen((d) {
+        if (d > Duration.zero) _markStarted();
+      }),
+      s.position.listen((p) {
+        if (_started && p > Duration.zero) _lastPosition = p;
+      }),
+      s.tracks.listen(_applyTracks),
+      s.error.listen(_onError),
+      s.buffering.listen(_onBuffering),
+      s.completed.listen((done) {
+        final d = _player.state.duration;
+        if (done && _started && d > Duration.zero && _lastPosition >= d * 0.9) {
+          _saveProgress(finished: true);
+          if (mounted) Navigator.of(context).maybePop();
+        }
+      }),
+    ]);
+    _saveTimer = Timer.periodic(const Duration(seconds: 10), (_) => _saveProgress());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _resolve(preferred: widget.preferred);
+    });
+  }
+
+  static const _defaultAgent =
+      'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36';
+
+  Future<void> _setMpv(String key, String value) async {
+    final p = _player.platform;
+    if (p is! NativePlayer) return;
+    try {
+      await p.setProperty(key, value);
+    } catch (_) {}
+  }
+
+  Future<void> _configureMpv() async {
+    await _setMpv('network-timeout', '25');
+    await _setMpv('demuxer-readahead-secs', '90');
+    await _setMpv('cache', 'yes');
+    // Prefere faixas em português quando o arquivo não diz nada.
+    await _setMpv('slang', 'pt-BR,pob,pt,por');
+  }
+
+  @override
+  void dispose() {
+    _saveProgress();
+    _watchdog?.cancel();
+    _stallTimer?.cancel();
+    _saveTimer?.cancel();
+    _noticeTimer?.cancel();
+    for (final s in _subs) {
+      s.cancel();
+    }
+    _player.dispose();
+    SystemChrome.setPreferredOrientations(const []);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    SystemChrome.setSystemUIOverlayStyle(Sx.overlay);
+    super.dispose();
+  }
+
+  // ------------------------------------------------------------------ fluxo
+
+  Duration? get _resumeFrom {
+    if (_started || _lastPosition > Duration.zero) return _lastPosition;
+    final p = Playback.instance.progress(widget.videoId);
+    return p != null && p.resumable ? p.position : null;
+  }
+
+  Future<void> _resolve({AudioMode? mode, StreamSource? preferred}) async {
+    final gen = ++_generation;
+    final resume = _resumeFrom;
+    _watchdog?.cancel();
+    setState(() {
+      _fatal = null;
+      _started = false;
+    });
+    final plan = await Playback.instance.resolve(
+      widget.meta.type,
+      widget.videoId,
+      mode: mode,
+      preferred: preferred,
+      indianTitle: widget.indianTitle,
+    );
+    if (!mounted || gen != _generation) return;
+    if (plan.isEmpty) {
+      setState(() => _fatal = 'Este título ainda não está disponível.');
+      return;
+    }
+    _plan = plan;
+    if (plan.dubbedUnavailable) _showNotice('Sem versão dublada. Tocando legendado.');
+    _open(0, start: resume);
+  }
+
+  Future<void> _open(int index, {Duration? start}) async {
+    final plan = _plan!;
+    final gen = ++_generation;
+    final source = plan.sources[index];
+    _watchdog?.cancel();
+    _stallTimer?.cancel();
+    setState(() {
+      _index = index;
+      _started = false;
+      _tracksApplied = false;
+    });
+    // Sem resposta em alguns segundos, passa para a próxima fonte sem perguntar.
+    final patience = Duration(seconds: plan.verified.contains(source.url) ? 30 : 20);
+    _watchdog = Timer(patience, () {
+      if (gen == _generation && !_started) _next();
+    });
+    // O User-Agent vai pela opção própria do mpv, para não sair duplicado.
+    final headers = Map.of(source.headers);
+    final agent = headers.remove('User-Agent') ?? headers.remove('user-agent');
+    try {
+      await _setMpv('user-agent', agent ?? _defaultAgent);
+      await _player.open(
+        Media(
+          source.url,
+          httpHeaders: headers.isEmpty ? null : headers,
+          start: start != null && start > Duration.zero ? start : null,
+        ),
+        play: true,
+      );
+    } catch (_) {
+      if (gen == _generation) _next();
+    }
+  }
+
+  void _next() {
+    if (!mounted || _plan == null) return;
+    if (_index + 1 < _plan!.sources.length) {
+      _open(_index + 1, start: _resumeFrom);
+    } else {
+      _watchdog?.cancel();
+      _player.stop();
+      setState(() => _fatal = 'Não conseguimos abrir este título agora.');
+    }
+  }
+
+  void _markStarted() {
+    if (_started || !mounted) return;
+    _watchdog?.cancel();
+    setState(() => _started = true);
+    if (!_tracksApplied) _applyTracks(_player.state.tracks);
+  }
+
+  void _onError(String message) {
+    if (!mounted || _plan == null || _fatal != null) return;
+    final m = message.toLowerCase();
+    if (m.contains('sub')) return; // legenda que não carregou não derruba o filme
+    if (!_started && _player.state.duration == Duration.zero) _next();
+  }
+
+  /// Depois de começar, travar no carregamento por muito tempo troca de fonte
+  /// e continua do mesmo ponto.
+  void _onBuffering(bool buffering) {
+    _stallTimer?.cancel();
+    if (!buffering || !_started) return;
+    final gen = _generation;
+    _stallTimer = Timer(const Duration(seconds: 40), () {
+      if (gen == _generation && _player.state.buffering && _index + 1 < (_plan?.sources.length ?? 0)) {
+        _next();
+      }
+    });
+  }
+
+  void _saveProgress({bool finished = false}) {
+    if (!_started) return;
+    final d = _player.state.duration;
+    if (d <= Duration.zero) return;
+    Playback.instance.saveProgress(
+      widget.videoId,
+      finished ? d : _lastPosition,
+      d,
+      seriesId: widget.episode != null ? widget.meta.id : null,
+    );
+  }
+
+  void _showNotice(String text) {
+    _noticeTimer?.cancel();
+    setState(() => _notice = text);
+    _noticeTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _notice = null);
+    });
+  }
+
+  // ------------------------------------------------------------------ faixas
+
+  static final _ptRe = RegExp(r'portugu|dublad|pt-?br|brasil|\bpob\b', caseSensitive: false);
+  static final _indianRe = RegExp(r'hindi|tamil|telugu', caseSensitive: false);
+
+  static bool _isPt(String? lang, String? title) {
+    final l = (lang ?? '').toLowerCase();
+    return l == 'por' || l == 'pt' || l == 'pob' || l.startsWith('pt-') || _ptRe.hasMatch(title ?? '');
+  }
+
+  static bool _isIndian(String? lang, String? title) {
+    final l = (lang ?? '').toLowerCase();
+    return l == 'hin' || l == 'hi' || l == 'tam' || l == 'tel' || _indianRe.hasMatch(title ?? '');
+  }
+
+  static bool _isEnglish(String? lang) {
+    final l = (lang ?? '').toLowerCase();
+    return l == 'eng' || l == 'en' || l.startsWith('en-');
+  }
+
+  static bool _real(String id) => id != 'auto' && id != 'no';
+
+  /// Escolhe sozinho o áudio e a legenda de acordo com Legendado/Dublado.
+  void _applyTracks(Tracks t) {
+    if (_tracksApplied || !mounted || _plan == null) return;
+    final audio = t.audio.where((a) => _real(a.id) && !a.uri).toList();
+    final hasVideo = t.video.any((v) => _real(v.id));
+    if (audio.isEmpty && !hasVideo) return;
+    _tracksApplied = true;
+
+    final dubbed = _plan!.requested == AudioMode.dublado;
+    AudioTrack? chosen;
+    if (dubbed) {
+      chosen = audio.where((a) => _isPt(a.language, a.title)).firstOrNull;
+    }
+    if (chosen == null && audio.length > 1) {
+      final original = widget.indianTitle
+          ? audio.where((a) => _isIndian(a.language, a.title))
+          : audio.where((a) => !_isIndian(a.language, a.title) && !_isPt(a.language, a.title));
+      chosen = original.firstOrNull;
+    }
+    if (chosen != null && chosen != _player.state.track.audio) _player.setAudioTrack(chosen);
+
+    final source = _current;
+    final ptAudio =
+        chosen != null && _isPt(chosen.language, chosen.title) ||
+        (audio.length <= 1 && (source?.fromDubbedAddon ?? false));
+    if (dubbed && ptAudio) {
+      _player.setSubtitleTrack(SubtitleTrack.no());
+      return;
+    }
+    _pickSubtitle(t);
+  }
+
+  /// Legenda em português: a do arquivo, senão a do addon de legendas; na falta, inglês.
+  void _pickSubtitle(Tracks t) {
+    final embedded = t.subtitle.where((s) => _real(s.id) && !s.uri && !s.data).toList();
+    bool forced(SubtitleTrack s) => (s.title ?? '').toLowerCase().contains('forced');
+
+    final ptEmbedded = embedded.where((s) => _isPt(s.language, s.title) && !forced(s)).firstOrNull;
+    if (ptEmbedded != null) {
+      _player.setSubtitleTrack(ptEmbedded);
+      return;
+    }
+    final external = sortSubtitles([...?_current?.subtitles, ..._plan!.subtitles]);
+    final pt = external.where((s) => s.isPortuguese).firstOrNull;
+    if (pt != null) {
+      _player.setSubtitleTrack(SubtitleTrack.uri(pt.url, title: 'Português', language: 'pt'));
+      return;
+    }
+    final enEmbedded = embedded.where((s) => _isEnglish(s.language) && !forced(s)).firstOrNull;
+    if (enEmbedded != null) {
+      _player.setSubtitleTrack(enEmbedded);
+      return;
+    }
+    final en = external.firstOrNull;
+    if (en != null) {
+      _player.setSubtitleTrack(SubtitleTrack.uri(en.url, title: 'Inglês', language: 'en'));
+    }
+  }
+
+  // ------------------------------------------------------------------ menus
+
+  Future<void> _openVersions() async {
+    final before = Playback.instance.mode;
+    final choice = await showVersionsSheet(
+      context,
+      type: widget.meta.type,
+      videoId: widget.videoId,
+      indianTitle: widget.indianTitle,
+      currentUrl: _current?.url,
+    );
+    if (!mounted) return;
+    if (choice == null) {
+      // Fechou a lista, mas pode ter trocado Legendado/Dublado nela.
+      if (Playback.instance.mode != before) _resolve(mode: Playback.instance.mode);
+      return;
+    }
+    if (choice.source != null && choice.source == _current && choice.mode == _plan?.requested) return;
+    _resolve(mode: choice.mode, preferred: choice.source);
+  }
+
+  Future<void> _openTracks() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Sx.glassStrong,
+      constraints: const BoxConstraints(maxWidth: 720),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (_) => _TracksSheet(player: _player, plan: _plan, source: _current),
+    );
+  }
+
+  // ------------------------------------------------------------------ tela
+
+  String get _title {
+    final e = widget.episode;
+    if (e == null) return widget.meta.name;
+    return '${widget.meta.name}  ·  T${e.season}:E${e.number}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const iconColor = Sx.textPrimary;
+    final controls = MaterialVideoControlsThemeData(
+      seekBarPositionColor: Sx.textPrimary,
+      seekBarThumbColor: Sx.textPrimary,
+      seekBarBufferColor: const Color(0x55FFFFFF),
+      seekBarColor: const Color(0x26FFFFFF),
+      buttonBarButtonColor: iconColor,
+      seekOnDoubleTap: true,
+      volumeGesture: true,
+      brightnessGesture: true,
+      speedUpOnLongPress: true,
+      automaticallyImplySkipNextButton: false,
+      automaticallyImplySkipPreviousButton: false,
+      bufferingIndicatorBuilder: (_) => const _Spinner(),
+      topButtonBarMargin: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+      topButtonBar: [
+        MaterialCustomButton(
+          icon: const Icon(Icons.arrow_back_rounded),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            _title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Sx.ui(size: 14, weight: FontWeight.w600),
+          ),
+        ),
+        MaterialCustomButton(icon: const Icon(Icons.subtitles_outlined), onPressed: _openTracks),
+        const SizedBox(width: 4),
+        MaterialCustomButton(icon: const Icon(Icons.tune_rounded), onPressed: _openVersions),
+      ],
+      primaryButtonBar: [
+        const Spacer(flex: 2),
+        MaterialCustomButton(
+          icon: const Icon(Icons.replay_10_rounded),
+          iconSize: 34,
+          onPressed: () => _player.seek(_player.state.position - const Duration(seconds: 10)),
+        ),
+        const Spacer(),
+        const MaterialPlayOrPauseButton(iconSize: 54),
+        const Spacer(),
+        MaterialCustomButton(
+          icon: const Icon(Icons.forward_10_rounded),
+          iconSize: 34,
+          onPressed: () => _player.seek(_player.state.position + const Duration(seconds: 10)),
+        ),
+        const Spacer(flex: 2),
+      ],
+      bottomButtonBar: [
+        MaterialPositionIndicator(style: Sx.ui(size: 12.5, weight: FontWeight.w500)),
+        const Spacer(),
+      ],
+    );
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: Sx.overlay,
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            MaterialVideoControlsTheme(
+              normal: controls,
+              fullscreen: controls,
+              child: Video(
+                controller: _video,
+                controls: MaterialVideoControls,
+                fill: Colors.black,
+                subtitleViewConfiguration: const SubtitleViewConfiguration(
+                  style: TextStyle(
+                    fontFamily: Sx.display,
+                    fontSize: 54,
+                    height: 1.35,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                    shadows: [
+                      Shadow(blurRadius: 6, color: Colors.black),
+                      Shadow(offset: Offset(0, 2), blurRadius: 4, color: Colors.black),
+                    ],
+                  ),
+                  padding: EdgeInsets.fromLTRB(32, 0, 32, 28),
+                ),
+              ),
+            ),
+            if (!_started || _fatal != null)
+              _Curtain(meta: widget.meta, title: _title, message: _fatal, onRetry: () => _resolve()),
+            if (_notice != null)
+              Positioned(
+                top: 20,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: Glass(
+                    strong: true,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    child: Text(_notice!, style: Sx.ui(size: 12.5)),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Tela de espera (e de erro) antes de o vídeo começar. Não fala em fontes:
+/// as trocas acontecem por trás dela.
+class _Curtain extends StatelessWidget {
+  const _Curtain({required this.meta, required this.title, this.message, required this.onRetry});
+  final MetaPreview meta;
+  final String title;
+  final String? message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      const ColoredBox(color: Colors.black),
+      Opacity(opacity: 0.28, child: NetImage(meta.backgroundUrl)),
+      const DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: RadialGradient(radius: 1.1, colors: [Color(0x66000000), Color(0xF2000000)]),
+        ),
+      ),
+      Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                title.toUpperCase(),
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Sx.title(20),
+              ),
+              const SizedBox(height: 22),
+              if (message == null)
+                const _Spinner()
+              else ...[
+                Text(
+                  message!,
+                  textAlign: TextAlign.center,
+                  style: Sx.prose(size: 14, color: Sx.textSecondary),
+                ),
+                const SizedBox(height: 18),
+                SxButton(
+                  label: 'Tentar de novo',
+                  icon: Icons.refresh_rounded,
+                  kind: SxButtonKind.outline,
+                  onTap: onRetry,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      SafeArea(
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: GlassIconButton(
+              icon: Icons.arrow_back_rounded,
+              tooltip: 'Voltar',
+              onTap: () => Navigator.of(context).maybePop(),
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+class _Spinner extends StatelessWidget {
+  const _Spinner();
+
+  @override
+  Widget build(BuildContext context) =>
+      const SizedBox.square(dimension: 30, child: CircularProgressIndicator(strokeWidth: 2, color: Sx.textPrimary));
+}
+
+/// Áudio e legendas da fonte atual.
+class _TracksSheet extends StatelessWidget {
+  const _TracksSheet({required this.player, required this.plan, required this.source});
+  final Player player;
+  final PlaybackPlan? plan;
+  final StreamSource? source;
+
+  static bool _real(String id) => id != 'auto' && id != 'no';
+
+  @override
+  Widget build(BuildContext context) {
+    final external = sortSubtitles([...?source?.subtitles, ...?plan?.subtitles]).take(6).toList();
+    return StreamBuilder<Track>(
+      stream: player.stream.track,
+      initialData: player.state.track,
+      builder: (context, snap) {
+        final current = snap.data ?? player.state.track;
+        final tracks = player.state.tracks;
+        final audio = tracks.audio.where((a) => _real(a.id)).toList();
+        final subs = tracks.subtitle.where((s) => _real(s.id) && !s.uri && !s.data).toList();
+        final wide = MediaQuery.sizeOf(context).width > 560;
+
+        final audioCol = _Column(
+          title: 'ÁUDIO',
+          children: [
+            if (audio.isEmpty) _Option(label: 'Padrão', selected: true, onTap: () {}),
+            for (final (i, a) in audio.indexed)
+              _Option(
+                label: _trackLabel(a.language, a.title, i),
+                selected: current.audio.id == a.id,
+                onTap: () => player.setAudioTrack(a),
+              ),
+          ],
+        );
+        final subsCol = _Column(
+          title: 'LEGENDAS',
+          children: [
+            _Option(
+              label: 'Desligadas',
+              selected: current.subtitle.id == 'no' || current.subtitle.id == 'auto',
+              onTap: () => player.setSubtitleTrack(SubtitleTrack.no()),
+            ),
+            for (final (i, s) in subs.indexed)
+              _Option(
+                label: _trackLabel(s.language, s.title, i),
+                selected: current.subtitle.id == s.id,
+                onTap: () => player.setSubtitleTrack(s),
+              ),
+            for (final (i, s) in external.indexed)
+              _Option(
+                label: '${s.isBrazilian ? 'Português (Brasil)' : languageName(s.lang)} · ${i + 1}',
+                selected: current.subtitle.id == s.url,
+                onTap: () =>
+                    player.setSubtitleTrack(SubtitleTrack.uri(s.url, title: languageName(s.lang), language: s.lang)),
+              ),
+          ],
+        );
+
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.85),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(0, 18, 0, 18),
+            child: wide
+                ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: audioCol),
+                      Expanded(child: subsCol),
+                    ],
+                  )
+                : Column(children: [audioCol, const SizedBox(height: 12), subsCol]),
+          ),
+        );
+      },
+    );
+  }
+
+  static String _trackLabel(String? lang, String? title, int i) {
+    final name = languageName(lang);
+    final t = title?.trim();
+    if (t == null || t.isEmpty || t.toLowerCase() == name.toLowerCase()) {
+      return name == 'Faixa' ? 'Faixa ${i + 1}' : name;
+    }
+    return name == 'Faixa' ? t : '$name · $t';
+  }
+}
+
+class _Column extends StatelessWidget {
+  const _Column({required this.title, required this.children});
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+        child: Text(title, style: Sx.eyebrow()),
+      ),
+      ...children,
+    ],
+  );
+}
+
+class _Option extends StatelessWidget {
+  const _Option({required this.label, required this.selected, required this.onTap});
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+    onTap: onTap,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 11),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 28,
+            child: selected ? const Icon(Icons.check_rounded, size: 18, color: Sx.textPrimary) : null,
+          ),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Sx.ui(
+                size: 13.5,
+                weight: selected ? FontWeight.w600 : FontWeight.w400,
+                color: selected ? Sx.textPrimary : Sx.textSecondary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
