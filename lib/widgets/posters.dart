@@ -2,8 +2,19 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/cinemeta.dart';
 import '../data/models.dart';
+import '../data/playback.dart';
 import '../screens/details.dart';
 import 'common.dart';
+
+/// Começa a preparar as fontes já no toque (antes de soltar o dedo e da página abrir).
+void warmSources(MetaPreview meta) {
+  final p = Playback.instance;
+  if (!meta.isSeries) {
+    p.prefetch(meta.type, meta.id);
+  } else if (p.lastEpisode(meta.id) case final ep?) {
+    p.prefetch(meta.type, ep);
+  }
+}
 
 void openDetails(BuildContext context, MetaPreview meta) {
   Navigator.of(
@@ -36,7 +47,7 @@ class PosterCard extends StatelessWidget {
                 NetImage(meta.posterUrl, fallbackText: meta.name),
                 Material(
                   type: MaterialType.transparency,
-                  child: InkWell(onTap: () => openDetails(context, meta)),
+                  child: InkWell(onTapDown: (_) => warmSources(meta), onTap: () => openDetails(context, meta)),
                 ),
               ],
             ),

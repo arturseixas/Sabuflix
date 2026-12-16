@@ -6,6 +6,7 @@ import '../core/theme.dart';
 import '../data/cinemeta.dart';
 import '../data/library.dart';
 import '../data/models.dart';
+import '../data/playback.dart';
 import '../widgets/actions.dart';
 import '../widgets/common.dart';
 import '../widgets/posters.dart';
@@ -156,12 +157,25 @@ class _HeroState extends State<_Hero> {
   final _page = PageController();
   final _strip = ScrollController();
   Timer? _timer;
+  Timer? _warm;
   int _index = 0;
 
   @override
   void initState() {
     super.initState();
     _restartTimer();
+    _warmCurrent();
+  }
+
+  /// O destaque tem "Assistir" direto: deixa as fontes dele prontas depois de
+  /// 2 s na tela (o plano fica guardado alguns minutos).
+  void _warmCurrent() {
+    _warm?.cancel();
+    if (widget.items.isEmpty) return;
+    final meta = widget.items[_index];
+    _warm = Timer(const Duration(seconds: 2), () {
+      if (mounted && !meta.isSeries) Playback.instance.prefetch(meta.type, meta.id);
+    });
   }
 
   void _restartTimer() {
@@ -176,6 +190,7 @@ class _HeroState extends State<_Hero> {
 
   void _onPage(int i) {
     setState(() => _index = i);
+    _warmCurrent();
     if (_strip.hasClients) {
       final target = (i * 170.0 - 40).clamp(0.0, _strip.position.maxScrollExtent);
       _strip.animateTo(target, duration: const Duration(milliseconds: 400), curve: Curves.easeOut);
@@ -185,6 +200,7 @@ class _HeroState extends State<_Hero> {
   @override
   void dispose() {
     _timer?.cancel();
+    _warm?.cancel();
     _page.dispose();
     _strip.dispose();
     super.dispose();

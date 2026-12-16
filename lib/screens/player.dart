@@ -249,6 +249,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _next() {
     if (!mounted || _plan == null) return;
     if (_index + 1 < _plan!.sources.length) {
+      // Pula direto para a próxima fonte já confirmada (o leitor segue testando por trás).
+      final sources = _plan!.sources;
+      final ahead = sources.indexWhere((s) => _plan!.verified.contains(s.url), _index + 1);
+      if (ahead > _index + 1) sources.insert(_index + 1, sources.removeAt(ahead));
       _open(_index + 1, start: _resumeFrom);
     } else {
       _watchdog?.cancel();

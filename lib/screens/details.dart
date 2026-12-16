@@ -42,7 +42,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
     Library.instance.markViewed(widget.preview);
     // Filmes: busca e testa as fontes enquanto a página carrega, para o
     // "Assistir" começar na hora.
-    if (!widget.preview.isSeries) Playback.instance.prefetch(widget.preview.type, widget.preview.id);
+    warmSources(widget.preview);
   }
 
   @override

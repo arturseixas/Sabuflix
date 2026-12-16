@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 
 import 'streams.dart';
 
@@ -90,46 +93,98 @@ class AddonManifest {
 ///   /subtitles/{type}/{id}.json   → { subtitles: [...] }
 /// Para episódios, o id é "tt0903747:1:1" (série:temporada:episódio).
 class AddonClient {
-  AddonClient({http.Client? client, this.addons = Addon.defaults}) : _client = client ?? http.Client();
+  AddonClient({http.Client? client, this.addons = Addon.defaults, this.disk}) : _client = client ?? _fastClient();
 
   static final instance = AddonClient();
 
+  /// Conexões ficam abertas por 2 min: o pedido do play reaproveita o TLS já
+  /// negociado ao abrir o app/página (economiza 1-2 idas e voltas por servidor).
+  static http.Client _fastClient() => IOClient(
+    HttpClient()
+      ..idleTimeout = const Duration(seconds: 120)
+      ..connectionTimeout = const Duration(seconds: 8)
+      ..maxConnectionsPerHost = 8,
+  );
+
   final List<Addon> addons;
   final http.Client _client;
-  final _manifests = <String, Future<AddonManifest?>>{};
+
+  /// Respostas guardadas no aparelho (sobrevivem a fechar o app).
+  ResponseCache? disk;
+  final _manifests = <String, AddonManifest?>{};
+  final _manifestLoads = <String, Future<AddonManifest?>>{};
   final _cache = <String, (DateTime, Future<dynamic>)>{};
 
   /// Links assinados das fontes expiram em poucas horas; a lista vale por pouco tempo.
   static const _ttl = Duration(minutes: 20);
 
+  /// Lista guardada no aparelho ainda serve para começar (os links são testados antes).
+  static const diskTtl = Duration(hours: 6);
+
   Iterable<Addon> byRole(AddonRole role) => addons.where((a) => a.role == role);
 
-  Future<AddonManifest?> manifest(Addon addon) => _manifests.putIfAbsent(addon.id, () async {
+  Future<AddonManifest?> manifest(Addon addon) => _manifestLoads.putIfAbsent(addon.id, () async {
     try {
       final json = await _getJson(addon.manifestUrl, cache: false);
-      if (json is Map<String, dynamic> && json['resources'] != null) return AddonManifest.fromJson(json);
+      if (json is Map<String, dynamic> && json['resources'] != null) {
+        return _manifests[addon.id] = AddonManifest.fromJson(json);
+      }
     } catch (_) {}
-    _manifests.remove(addon.id); // tenta de novo na próxima vez
+    _manifestLoads.remove(addon.id); // tenta de novo na próxima vez
     return null;
   });
 
-  /// O manifesto evita pedidos inúteis; se ele não carregar, pergunta mesmo assim.
-  Future<bool> _supports(Addon addon, String resource, String type, String id) async {
-    final m = await manifest(addon);
-    return m == null || m.supports(resource, type, id);
+  /// Abre as conexões com todos os addons (e lê os manifestos) antes de precisar.
+  void warmUp() {
+    for (final a in addons) {
+      unawaited(manifest(a));
+    }
+  }
+
+  /// O manifesto evita pedidos inúteis, mas nunca segura o pedido: se ainda não
+  /// chegou, pergunta mesmo assim (e ele carrega em paralelo).
+  bool _supports(Addon addon, String resource, String type, String id) {
+    final m = _manifests[addon.id];
+    if (m == null) {
+      unawaited(manifest(addon));
+      return true;
+    }
+    return m.supports(resource, type, id);
+  }
+
+  String _streamUrl(Addon a, String type, String id) => '${a.baseUrl}/stream/$type/${Uri.encodeComponent(id)}.json';
+  String _subsUrl(Addon a, String type, String id) => '${a.baseUrl}/subtitles/$type/${Uri.encodeComponent(id)}.json';
+
+  List<StreamSource> _parseStreams(dynamic json, Addon addon) {
+    final list = json is Map && json['streams'] is List ? json['streams'] as List : const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map((j) => StreamSource.fromJson(j, addonId: addon.id, dubbed: addon.role == AddonRole.dubbed))
+        .whereType<StreamSource>()
+        .toList();
+  }
+
+  List<SubtitleSource> _parseSubs(dynamic json) {
+    final list = json is Map && json['subtitles'] is List ? json['subtitles'] as List : const [];
+    return list.map(SubtitleSource.fromJson).whereType<SubtitleSource>().toList();
+  }
+
+  /// Fontes guardadas no aparelho (até [diskTtl]), para começar sem esperar a rede.
+  List<StreamSource>? cachedStreams(Addon addon, String type, String id) {
+    final hit = disk?.get(_streamUrl(addon, type, id), diskTtl);
+    return hit == null ? null : _parseStreams(hit, addon);
+  }
+
+  List<SubtitleSource>? cachedSubtitles(Addon addon, String type, String id) {
+    final hit = disk?.get(_subsUrl(addon, type, id), const Duration(days: 3));
+    return hit == null ? null : _parseSubs(hit);
   }
 
   /// Fontes tocáveis de um addon. Nunca lança: addon fora do ar vira lista vazia.
   Future<List<StreamSource>> streams(Addon addon, String type, String id) async {
     try {
-      if (!await _supports(addon, 'stream', type, id)) return const [];
-      final json = await _getJson('${addon.baseUrl}/stream/$type/${Uri.encodeComponent(id)}.json');
-      final list = json is Map && json['streams'] is List ? json['streams'] as List : const [];
-      return list
-          .whereType<Map<String, dynamic>>()
-          .map((j) => StreamSource.fromJson(j, addonId: addon.id, dubbed: addon.role == AddonRole.dubbed))
-          .whereType<StreamSource>()
-          .toList();
+      if (!_supports(addon, 'stream', type, id)) return const [];
+      return _parseStreams(await _getJson(_streamUrl(addon, type, id), persist: true), addon);
     } catch (_) {
       return const [];
     }
@@ -137,23 +192,25 @@ class AddonClient {
 
   Future<List<SubtitleSource>> subtitles(Addon addon, String type, String id) async {
     try {
-      if (!await _supports(addon, 'subtitles', type, id)) return const [];
-      final json = await _getJson('${addon.baseUrl}/subtitles/$type/${Uri.encodeComponent(id)}.json');
-      final list = json is Map && json['subtitles'] is List ? json['subtitles'] as List : const [];
-      return list.map(SubtitleSource.fromJson).whereType<SubtitleSource>().toList();
+      if (!_supports(addon, 'subtitles', type, id)) return const [];
+      return _parseSubs(await _getJson(_subsUrl(addon, type, id), persist: true));
     } catch (_) {
       return const [];
     }
   }
 
-  Future<dynamic> _getJson(String url, {bool cache = true}) {
+  Future<dynamic> _getJson(String url, {bool cache = true, bool persist = false}) {
     final hit = _cache[url];
     if (cache && hit != null && DateTime.now().difference(hit.$1) < _ttl) return hit.$2;
     final future = () async {
-      // Alguns addons demoram (o PenguPlay leva até ~40 s em séries); quem espera é o _fetch.
+      // Alguns addons demoram (o PenguPlay leva até ~40 s em séries); quem decide
+      // quanto esperar é o leitor de fontes, não este pedido.
       final res = await _client.get(Uri.parse(url)).timeout(const Duration(seconds: 60));
       if (res.statusCode != 200) throw http.ClientException('HTTP ${res.statusCode}', Uri.parse(url));
-      return jsonDecode(utf8.decode(res.bodyBytes));
+      final body = utf8.decode(res.bodyBytes);
+      final json = jsonDecode(body);
+      if (persist) disk?.put(url, body);
+      return json;
     }();
     if (cache) {
       _cache[url] = (DateTime.now(), future);
@@ -227,4 +284,64 @@ class LinkCheck {
 
   /// Tempo até o servidor começar a responder.
   final Duration latency;
+}
+
+/// Respostas dos addons guardadas num arquivo do app, com as mais recentes no fim.
+class ResponseCache {
+  ResponseCache._(this._file, this._entries);
+
+  /// Para testes: só em memória.
+  ResponseCache.memory() : _file = null, _entries = LinkedHashMap();
+
+  static const _max = 150;
+  final File? _file;
+  final LinkedHashMap<String, (int, String)> _entries;
+  Timer? _write;
+
+  static Future<ResponseCache> open(String path) async {
+    final LinkedHashMap<String, (int, String)> entries = LinkedHashMap();
+    final file = File(path);
+    try {
+      if (file.existsSync()) {
+        final raw = jsonDecode(await file.readAsString());
+        if (raw is Map) {
+          raw.forEach((k, v) {
+            if (v is List && v.length == 2 && v[0] is int && v[1] is String) {
+              entries['$k'] = (v[0] as int, v[1] as String);
+            }
+          });
+        }
+      }
+    } catch (_) {}
+    return ResponseCache._(file, entries);
+  }
+
+  /// O JSON guardado para [url], se tiver menos de [maxAge].
+  dynamic get(String url, Duration maxAge) {
+    final e = _entries[url];
+    if (e == null) return null;
+    if (DateTime.now().millisecondsSinceEpoch - e.$1 > maxAge.inMilliseconds) return null;
+    try {
+      return jsonDecode(e.$2);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void put(String url, String body) {
+    _entries.remove(url);
+    _entries[url] = (DateTime.now().millisecondsSinceEpoch, body);
+    while (_entries.length > _max) {
+      _entries.remove(_entries.keys.first);
+    }
+    final file = _file;
+    if (file == null) return;
+    _write?.cancel();
+    _write = Timer(const Duration(seconds: 2), () {
+      final json = jsonEncode({
+        for (final e in _entries.entries) e.key: [e.value.$1, e.value.$2],
+      });
+      file.writeAsString(json).catchError((_) => file);
+    });
+  }
 }

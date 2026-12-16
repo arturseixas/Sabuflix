@@ -37,20 +37,28 @@ O app fala o protocolo de addons do Stremio, mas esconde as fontes: o usuário s
 | Dublado (pt-BR) | FrostStream | `/stream/{type}/{id}.json` |
 | Legendas | OpenSubtitles v3, PenguPlay | `/subtitles/{type}/{id}.json` |
 
-As URLs ficam em `lib/data/addons.dart` (`Addon.defaults`). Como a escolha funciona:
+As URLs ficam em `lib/data/addons.dart` (`Addon.defaults`).
 
-1. Busca as fontes de todos os addons em paralelo (já ao abrir a página do título). Não espera o
-   mais lento: depois de ~8 s, se já há fontes, segue com elas; o resto entra no cache.
-2. Descarta o que não toca direto: torrents, links externos, avisos e doações.
-3. Ordena por nota (`StreamSource.score`): 1080p leve primeiro, 4K enorme, remux,
-   "download only" e taxa de bits alta no fim; áudio coerente com Legendado/Dublado. Dublagens
-   estrangeiras ("Russian dub") e legendas gravadas na imagem ("Arabic sub audio") vão para o fim.
-4. Testa as melhores em paralelo pedindo 1 byte (pega links expirados, removidos ou páginas HTML)
-   e toca a primeira que responder.
-5. Se a fonte não abrir em ~20 s, der erro ou travar carregando, o player passa sozinho para a
-   próxima, do mesmo ponto.
-6. Escolhe a faixa de áudio (original ou português) e a legenda (pt-BR do arquivo, senão do
-   OpenSubtitles, senão inglês). Tudo pode ser trocado no player.
+### Leitor de fontes (`SourceRace`, em `lib/data/playback.dart`)
+
+Não trabalha em etapas ("busca tudo → ordena → testa → toca"): é uma corrida contínua.
+
+- **Antes do clique.** Ao abrir o app, as conexões com os addons já são abertas (e ficam vivas
+  por 2 min). Ao encostar o dedo num pôster, abrir a página de um título ou ver um destaque por
+  2 s, o plano de reprodução é montado e guardado por 4 min: o "Assistir" só abre o vídeo.
+- **Lista no aparelho.** As respostas dos addons ficam salvas (até 6 h para fontes). Reabrindo o
+  app, as fontes conhecidas entram na corrida antes de qualquer rede; as novas chegam por cima.
+- **Cada resposta entra na hora.** Cada addon que responde vira candidatas, e as 6 melhores são
+  testadas na hora (pedido de 2 bytes), mantendo até 12 testes em andamento. Link expirado ou
+  removido sai em ~0,3 s e o próximo entra.
+- **Decide assim que dá.** Uma fonte boa (1080p leve, áudio certo) que respondeu: decide na hora,
+  sem esperar addon lento. Só medianas: espera até ~1,8 s por uma melhor. Servidor que demora a
+  responder perde pontos (demora = buffer). Sem nada confirmado em 7 s, decide pela nota e segue
+  testando por trás.
+- **Depois da decisão.** O que chega atrasado vira reserva no mesmo plano, e as legendas também.
+  Se a fonte falhar, o player pula direto para a próxima já confirmada, do mesmo ponto.
+
+Medido aqui com os addons reais (filme): ~1,2 s a frio e ~0,4 s com o app reaberto.
 
 ## Estrutura
 

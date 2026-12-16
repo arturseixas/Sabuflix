@@ -254,11 +254,10 @@ class Playback extends ChangeNotifier {
     StreamSource? preferred,
     bool indianTitle,
   ) async {
-    final (all, subtitles) = await _fetch(type, id);
-    final effective = _effective(all, requested);
-    final ranked = rankSources(all, effective, indianTitle: indianTitle);
-
     if (preferred != null) {
+      final (all, subtitles) = await _fetch(type, id);
+      final effective = _effective(all, requested);
+      final ranked = rankSources(all, effective, indianTitle: indianTitle);
       return PlaybackPlan(
         requested: requested,
         effective: effective,
@@ -266,64 +265,225 @@ class Playback extends ChangeNotifier {
         subtitles: subtitles,
       );
     }
-
-    final (ordered, verified) = await _race(ranked);
-    return PlaybackPlan(
-      requested: requested,
-      effective: effective,
-      sources: ordered,
-      subtitles: subtitles,
-      verified: verified,
-    );
+    return SourceRace(client: _client, type: type, id: id, requested: requested, indianTitle: indianTitle).run();
   }
+}
 
-  /// Testa as 10 melhores ao mesmo tempo. Se a primeira responder, é ela. Senão,
-  /// passado [grace], fica a mais bem colocada entre as que já responderam
-  /// (as lentas ficam para trás). Sem nenhuma resposta ainda, a primeira que vier.
-  Future<(List<StreamSource>, Set<String>)> _race(
-    List<StreamSource> ranked, {
-    Duration grace = const Duration(milliseconds: 1500),
-  }) async {
-    final top = ranked.take(10).toList();
-    if (top.isEmpty) return (ranked, <String>{});
-    final results = List<bool?>.filled(top.length, null);
-    final decided = Completer<void>();
-    var graceOver = false;
+/// Leitor de fontes: não trabalha em etapas. Cada resposta de addon (e cada
+/// lista guardada no aparelho) vira candidatas na hora; cada candidata boa é
+/// testada assim que aparece; e a decisão sai no instante em que uma fonte boa
+/// responde, sem esperar os addons lentos. O que chega depois entra no plano
+/// como reserva, para o player usar se precisar.
+class SourceRace {
+  SourceRace({
+    required this.client,
+    required this.type,
+    required this.id,
+    required this.requested,
+    this.indianTitle = false,
+    this.settle = const Duration(milliseconds: 1800),
+    this.deadline = const Duration(seconds: 7),
+  });
 
-    void check() {
-      if (decided.isCompleted) return;
-      final firstOk = results.indexWhere((r) => r == true);
-      final allDone = results.every((r) => r != null);
-      // A melhor colocada respondeu, ou todas acima dela já falharam.
-      final bestReady = firstOk >= 0 && results.take(firstOk).every((r) => r == false);
-      if (bestReady || allDone || (graceOver && firstOk >= 0)) decided.complete();
+  final AddonClient client;
+  final String type;
+  final String id;
+  final AudioMode requested;
+  final bool indianTitle;
+
+  /// Sem uma fonte "boa" (1080p leve, áudio certo), espera até aqui por uma melhor.
+  final Duration settle;
+
+  /// Limite para decidir mesmo sem nenhuma fonte testada (o player tenta na ordem).
+  final Duration deadline;
+
+  /// Nota mínima para decidir na hora (1080p de tamanho normal no áudio certo).
+  static const _good = 95.0;
+  static const _maxProbes = 30;
+
+  final _candidates = <String, StreamSource>{};
+  final _checks = <String, LinkCheck>{};
+  final _probing = <String>{};
+  final _subtitles = <SubtitleSource>[];
+  final _done = Completer<PlaybackPlan>();
+  final _watch = Stopwatch();
+  final _timers = <Timer>[];
+  var _pendingAddons = 0;
+  var _dubbedPending = 0;
+  PlaybackPlan? _plan;
+
+  Future<PlaybackPlan> run() {
+    _watch.start();
+    final streamAddons = [...client.byRole(AddonRole.original), ...client.byRole(AddonRole.dubbed)];
+    final subAddons = client.byRole(AddonRole.subtitles).toList();
+
+    // 1) O que já está no aparelho entra antes de qualquer rede.
+    for (final a in streamAddons) {
+      final cached = client.cachedStreams(a, type, id);
+      if (cached != null) _add(cached);
+    }
+    for (final a in subAddons) {
+      _addSubtitles(client.cachedSubtitles(a, type, id) ?? const []);
     }
 
-    for (final (i, s) in top.indexed) {
-      _client.probe(s).then((ok) {
-        results[i] = ok;
-        check();
+    // 2) Rede: cada addon entra quando responder.
+    _pendingAddons = streamAddons.length;
+    _dubbedPending = streamAddons.where((a) => a.role == AddonRole.dubbed).length;
+    for (final a in streamAddons) {
+      client.streams(a, type, id).then((list) {
+        _pendingAddons--;
+        if (a.role == AddonRole.dubbed) _dubbedPending--;
+        _add(list);
+        _evaluate();
       });
     }
-    final timer = Timer(grace, () {
-      graceOver = true;
-      check();
-    });
-    await decided.future;
-    timer.cancel();
+    for (final a in subAddons) {
+      client.subtitles(a, type, id).then(_addSubtitles);
+    }
 
-    final passed = [
-      for (final (i, s) in top.indexed)
-        if (results[i] == true) s,
+    _timers
+      ..add(Timer(settle, _evaluate))
+      ..add(Timer(deadline, () => _decide(force: true)));
+    _evaluate();
+    return _done.future;
+  }
+
+  AudioMode get _effective {
+    if (requested != AudioMode.dublado) return requested;
+    final hasDub = _candidates.values.any((s) => s.fromDubbedAddon || s.hasPortugueseAudio);
+    // Sem dublagem e com o addon dublado já respondido: é legendado.
+    return !hasDub && _dubbedPending == 0 ? AudioMode.legendado : AudioMode.dublado;
+  }
+
+  bool _fits(StreamSource s, AudioMode mode) =>
+      mode == AudioMode.dublado ? (s.fromDubbedAddon || s.hasPortugueseAudio) : s.suitsSubbed(indianTitle: indianTitle);
+
+  /// Nota final: a da fonte, menos a demora do servidor dela (servidor lento = buffer).
+  double _score(StreamSource s, AudioMode mode) {
+    var score = s.score(mode, indianTitle: indianTitle);
+    final ms = _checks[s.url]?.latency.inMilliseconds ?? 0;
+    if (ms > 1200) score -= ((ms - 1200) / 100).clamp(0, 30);
+    return score;
+  }
+
+  void _add(List<StreamSource> list) {
+    if (_plan != null) {
+      _appendLate(list);
+      return;
+    }
+    for (final s in list) {
+      _candidates.putIfAbsent(s.url, () => s);
+    }
+    // Se chegou algo entre as 6 melhores, testa já, mesmo com a fila cheia.
+    final top = rankSources(_candidates.values, _effective, indianTitle: indianTitle).take(6);
+    for (final s in top) {
+      if (_probing.length >= _maxProbes) break;
+      if (_probing.add(s.url)) _probe(s);
+    }
+    _probeMore();
+  }
+
+  void _probe(StreamSource s) {
+    client.inspect(s).then((check) {
+      _checks[s.url] = check;
+      // Depois da decisão, o que responder vira reserva confirmada para o player.
+      if (check.ok) _plan?.verified.add(s.url);
+      if (!check.ok) _probeMore();
+      _evaluate();
+    });
+  }
+
+  /// Mantém até 12 testes em andamento, sempre nas melhores ainda não testadas.
+  /// Quando um link falha (expirado, removido), o próximo entra na hora.
+  void _probeMore() {
+    // Decidido com fonte confirmada: chega de testes. Decidido no escuro: continua
+    // testando por trás, para o player ter para onde pular.
+    if (_plan != null && _plan!.verified.isNotEmpty) return;
+    final inFlight = _probing.where((u) => !_checks.containsKey(u)).length;
+    var room = 12 - inFlight;
+    if (room <= 0) return;
+    final ranked = rankSources(_candidates.values, _effective, indianTitle: indianTitle);
+    for (final s in ranked) {
+      if (room <= 0 || _probing.length >= _maxProbes) break;
+      if (!_probing.add(s.url)) continue;
+      room--;
+      _probe(s);
+    }
+  }
+
+  void _addSubtitles(List<SubtitleSource> subs) {
+    final merged = sortSubtitles([..._subtitles, ...subs]);
+    _subtitles
+      ..clear()
+      ..addAll(merged);
+    final plan = _plan;
+    if (plan != null) {
+      plan.subtitles
+        ..clear()
+        ..addAll(merged);
+    }
+  }
+
+  void _evaluate() {
+    if (_plan != null) return;
+    final mode = _effective;
+    final passed = _candidates.values.where((s) => _checks[s.url]?.ok == true && _fits(s, mode)).toList();
+    final allProbed = _probing.every(_checks.containsKey);
+    final settled = _watch.elapsed >= settle;
+
+    if (passed.isNotEmpty) {
+      final best = passed.map((s) => _score(s, mode)).reduce((a, b) => a > b ? a : b);
+      // Uma boa respondeu: vai. Se não, espera um pouco por uma melhor.
+      if (best >= _good + (mode == AudioMode.dublado ? 150 : 0) || settled || (_pendingAddons == 0 && allProbed)) {
+        _decide();
+      }
+      return;
+    }
+    // Nada respondeu ainda. Tudo respondido e testado sem sucesso: decide assim mesmo.
+    if (_pendingAddons == 0 && allProbed && _candidates.isNotEmpty) _decide(force: true);
+    if (_pendingAddons == 0 && _candidates.isEmpty) _decide(force: true);
+  }
+
+  void _decide({bool force = false}) {
+    if (_plan != null) return;
+    final mode = _effective;
+    final all = _candidates.values.toList();
+    final passed = all.where((s) => _checks[s.url]?.ok == true).toList()
+      ..sort((a, b) {
+        // Primeiro as que servem para o modo; dentro delas, a nota com a demora.
+        final fa = _fits(a, mode) ? 0 : 1, fb = _fits(b, mode) ? 0 : 1;
+        if (fa != fb) return fa.compareTo(fb);
+        return _score(b, mode).compareTo(_score(a, mode));
+      });
+    if (passed.isEmpty && !force) return;
+    final failed = all.where((s) => _checks[s.url]?.ok == false).toSet();
+    final ranked = rankSources(all, mode, indianTitle: indianTitle);
+    final sources = <StreamSource>[
+      ...passed,
+      ...ranked.where((s) => !passed.contains(s) && !failed.contains(s)),
+      ...ranked.where(failed.contains),
     ];
-    final failed = [
-      for (final (i, s) in top.indexed)
-        if (results[i] == false) s,
-    ];
-    // Quem respondeu primeiro (na ordem da nota), depois quem ainda não respondeu,
-    // e por último os que falharam (o teste pode errar, então não somem).
-    final ordered = [...passed, ...ranked.where((s) => !passed.contains(s) && !failed.contains(s)), ...failed];
-    return (ordered, {for (final s in passed) s.url});
+    final plan = PlaybackPlan(
+      requested: requested,
+      effective: mode,
+      sources: sources,
+      subtitles: [..._subtitles],
+      verified: {for (final s in passed) s.url},
+    );
+    _plan = plan;
+    for (final t in _timers) {
+      t.cancel();
+    }
+    _done.complete(plan);
+    if (plan.verified.isEmpty) _probeMore();
+  }
+
+  /// Fontes que chegaram depois da decisão viram reserva no fim do plano.
+  void _appendLate(List<StreamSource> list) {
+    final plan = _plan!;
+    final known = plan.sources.map((s) => s.url).toSet();
+    final fresh = list.where((s) => known.add(s.url));
+    plan.sources.addAll(rankSources(fresh, plan.effective, indianTitle: indianTitle));
   }
 }
 
