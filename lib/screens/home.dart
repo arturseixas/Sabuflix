@@ -9,6 +9,8 @@ import '../data/models.dart';
 import '../widgets/actions.dart';
 import '../widgets/common.dart';
 import '../widgets/posters.dart';
+import 'details.dart' show nextEpisode;
+import 'player.dart';
 import 'shell.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -306,7 +308,6 @@ class _HeroButtons extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final trailer = detail?.trailers.isNotEmpty == true ? detail!.trailers.first : null;
     return ListenableBuilder(
       listenable: Library.instance,
       builder: (context, _) {
@@ -318,7 +319,12 @@ class _HeroButtons extends StatelessWidget {
             SxButton(
               label: 'Assistir',
               icon: Icons.play_arrow_rounded,
-              onTap: trailer != null ? () => playTrailer(context, trailer) : () => openDetails(context, meta),
+              onTap: () => openPlayer(
+                context,
+                meta,
+                episode: detail == null ? null : nextEpisode(detail!),
+                indianTitle: detail?.country?.toLowerCase().contains('india') ?? false,
+              ),
             ),
             SxButton(
               label: inList ? 'Na lista' : 'Minha lista',

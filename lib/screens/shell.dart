@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/theme.dart';
 import '../data/library.dart';
 import '../widgets/common.dart';
+import 'downloads.dart';
 import 'explore.dart';
 import 'home.dart';
 import 'my_list.dart';
@@ -14,6 +15,11 @@ class ExploreQuery {
   final String type;
   final String catalogId;
   final String? genre;
+}
+
+/// Índices das abas.
+abstract final class AppShellTabs {
+  static const downloads = 4;
 }
 
 /// Estado global de navegação entre abas.
@@ -35,6 +41,7 @@ class AppShell extends StatelessWidget {
     (Icons.grid_view_outlined, Icons.grid_view_rounded, 'Coleção'),
     (Icons.search_rounded, Icons.search_rounded, 'Buscar'),
     (Icons.bookmark_border_rounded, Icons.bookmark_rounded, 'Minha Lista'),
+    (Icons.download_outlined, Icons.download_rounded, 'Downloads'),
   ];
 
   @override
@@ -52,7 +59,7 @@ class AppShell extends StatelessWidget {
             extendBody: true,
             body: IndexedStack(
               index: tab,
-              children: const [HomeScreen(), ExploreScreen(), SearchScreen(), MyListScreen()],
+              children: const [HomeScreen(), ExploreScreen(), SearchScreen(), MyListScreen(), DownloadsScreen()],
             ),
             bottomNavigationBar: _NavBar(tab: tab),
           ),

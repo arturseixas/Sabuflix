@@ -160,7 +160,12 @@ class AddonClient {
 
   /// Confere se o link responde com vídeo, pedindo só o primeiro byte.
   /// Pega links expirados (403), removidos (404) e páginas HTML no lugar do arquivo.
-  Future<bool> probe(StreamSource s, {Duration timeout = const Duration(seconds: 8)}) async {
+  Future<bool> probe(StreamSource s, {Duration timeout = const Duration(seconds: 8)}) async =>
+      (await inspect(s, timeout: timeout)).ok;
+
+  /// Como [probe], mas também devolve o tamanho real do arquivo (do Content-Range)
+  /// e se o link é uma playlist HLS (que toca, mas não dá para baixar como arquivo).
+  Future<LinkCheck> inspect(StreamSource s, {Duration timeout = const Duration(seconds: 8)}) async {
     StreamSubscription<List<int>>? sub;
     try {
       final req = http.Request('GET', Uri.parse(s.url))
@@ -169,16 +174,33 @@ class AddonClient {
         ..headers.addAll({'Range': 'bytes=0-1', ...s.headers});
       final res = await _client.send(req).timeout(timeout);
       sub = res.stream.listen(null, onError: (_) {});
-      if (res.statusCode != 200 && res.statusCode != 206) return false;
+      if (res.statusCode != 200 && res.statusCode != 206) return const LinkCheck.dead();
       final type = (res.headers['content-type'] ?? '').toLowerCase();
-      if (type.contains('text/html') || type.contains('application/json') || (type.contains('xml') && !s.isHls)) {
-        return false;
+      final hls = s.isHls || type.contains('mpegurl');
+      if (type.contains('text/html') || type.contains('application/json') || (type.contains('xml') && !hls)) {
+        return const LinkCheck.dead();
       }
-      return true;
+      int? size;
+      final range = res.headers['content-range'];
+      if (res.statusCode == 206 && range != null) {
+        size = int.tryParse(range.split('/').last.trim());
+      } else if (res.statusCode == 200) {
+        size = int.tryParse(res.headers['content-length'] ?? '');
+      }
+      return LinkCheck(ok: true, sizeBytes: size != null && size > 1024 ? size : null, hls: hls);
     } catch (_) {
-      return false;
+      return const LinkCheck.dead();
     } finally {
       unawaited(sub?.cancel());
     }
   }
+}
+
+/// Resultado do teste de um link.
+class LinkCheck {
+  const LinkCheck({required this.ok, this.sizeBytes, this.hls = false});
+  const LinkCheck.dead() : ok = false, sizeBytes = null, hls = false;
+  final bool ok;
+  final int? sizeBytes;
+  final bool hls;
 }

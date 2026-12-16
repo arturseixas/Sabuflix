@@ -19,6 +19,10 @@ https://github.com/arturseixas/sabuflix/releases/latest/download/sabuflix.apk
 - **Legendado | Dublado** — alternância salva no aparelho. Legendado toca o áudio original com
   legenda em português (pt-BR); Dublado toca a versão em português e, se não houver, avisa e cai no legendado.
 - **Versões** — lista opcional (qualidade, tamanho, áudio) com "Automático" no topo.
+- **Downloads** — aba própria. Baixa filmes e episódios em segundo plano (continua com o app
+  fechado, com notificação), junto com a legenda em português. A lista de versões para baixar vem
+  **do menor arquivo para o maior**, com o tamanho real conferido no servidor; links mortos,
+  páginas e streams HLS ficam de fora. O que já foi baixado toca do aparelho, sem internet.
 - Trailers continuam abrindo no app do YouTube.
 
 ## Fontes (addons do Stremio)

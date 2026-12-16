@@ -6,6 +6,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../core/theme.dart';
+import '../data/downloads.dart';
 import '../data/playback.dart';
 import '../data/models.dart';
 import '../data/streams.dart';
@@ -20,21 +21,33 @@ Future<void> openPlayer(
   StreamSource? preferred,
   bool indianTitle = false,
 }) {
+  // Se já está baixado, toca do aparelho: sem espera e sem gastar internet.
+  final offline = preferred == null ? Downloads.instance.playable(episode?.id ?? meta.id) : null;
   return Navigator.of(context).push(
     PageRouteBuilder<void>(
       transitionDuration: const Duration(milliseconds: 220),
       pageBuilder: (_, _, _) =>
-          PlayerScreen(meta: meta, episode: episode, preferred: preferred, indianTitle: indianTitle),
+          PlayerScreen(meta: meta, episode: episode, preferred: preferred, offline: offline, indianTitle: indianTitle),
       transitionsBuilder: (_, a, _, child) => FadeTransition(opacity: a, child: child),
     ),
   );
 }
 
 class PlayerScreen extends StatefulWidget {
-  const PlayerScreen({super.key, required this.meta, this.episode, this.preferred, this.indianTitle = false});
+  const PlayerScreen({
+    super.key,
+    required this.meta,
+    this.episode,
+    this.preferred,
+    this.offline,
+    this.indianTitle = false,
+  });
   final MetaPreview meta;
   final Episode? episode;
   final StreamSource? preferred;
+
+  /// Download concluído para tocar do aparelho.
+  final DownloadItem? offline;
   final bool indianTitle;
 
   String get videoId => episode?.id ?? meta.id;
@@ -149,13 +162,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _fatal = null;
       _started = false;
     });
-    final plan = await Playback.instance.resolve(
-      widget.meta.type,
-      widget.videoId,
-      mode: mode,
-      preferred: preferred,
-      indianTitle: widget.indianTitle,
-    );
+    final local = widget.offline;
+    final PlaybackPlan plan;
+    if (local != null && mode == null && preferred == null) {
+      plan = _offlinePlan(local);
+    } else {
+      plan = await Playback.instance.resolve(
+        widget.meta.type,
+        widget.videoId,
+        mode: mode,
+        preferred: preferred,
+        indianTitle: widget.indianTitle,
+      );
+    }
     if (!mounted || gen != _generation) return;
     if (plan.isEmpty) {
       setState(() => _fatal = 'Este título ainda não está disponível.');
@@ -164,6 +183,27 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _plan = plan;
     if (plan.dubbedUnavailable) _showNotice('Sem versão dublada. Tocando legendado.');
     _open(0, start: resume);
+  }
+
+  PlaybackPlan _offlinePlan(DownloadItem item) {
+    final d = Downloads.instance;
+    final path = d.filePath(item)!;
+    final sub = d.subtitlePath(item);
+    return PlaybackPlan(
+      requested: item.mode,
+      effective: item.mode,
+      sources: [
+        StreamSource(
+          url: path,
+          addonId: 'local',
+          fromDubbedAddon: item.audioLabel == 'Dublado',
+          name: item.quality,
+          description: item.audioLabel,
+        ),
+      ],
+      subtitles: [if (sub != null) SubtitleSource(url: sub, lang: d.subtitleLang(item) ?? 'pob')],
+      verified: {path},
+    );
   }
 
   Future<void> _open(int index, {Duration? start}) async {

@@ -1,0 +1,477 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:background_downloader/background_downloader.dart' as bd;
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'models.dart';
+import 'playback.dart';
+import 'streams.dart';
+
+/// Uma versão que dá para baixar, já com o tamanho real conferido no servidor.
+class DownloadOption {
+  const DownloadOption({required this.source, this.sizeBytes});
+  final StreamSource source;
+  final int? sizeBytes;
+
+  String? get sizeLabel => formatBytes(sizeBytes);
+}
+
+String? formatBytes(int? bytes) {
+  if (bytes == null || bytes <= 0) return null;
+  final gb = bytes / (1 << 30);
+  if (gb >= 1) return '${gb.toStringAsFixed(gb >= 10 ? 0 : 1).replaceAll('.', ',')} GB';
+  return '${(bytes / (1 << 20)).round()} MB';
+}
+
+/// Versões para baixar, **do menor arquivo para o maior** (arquivo menor = download
+/// mais rápido e menos espaço). Tira o que não é arquivo (HLS), links mortos e
+/// gravações de cinema, e junta o mesmo arquivo servido por sites diferentes.
+/// Retorna também se o modo Dublado ficou sem opções (e caiu no original).
+Future<(List<DownloadOption>, bool)> downloadOptions(Playback playback, String type, String id, AudioMode mode) async {
+  final (all, _) = await playback.fetchAll(type, id);
+  final usable = all.where((s) => !s.isHls && !s.camRip).toList();
+  final dubbed = usable.where((s) => s.fromDubbedAddon || s.hasPortugueseAudio).toList();
+  final original = usable.where((s) => !s.fromDubbedAddon).toList();
+
+  var dubbedMissing = false;
+  List<StreamSource> pool;
+  if (mode == AudioMode.dublado) {
+    dubbedMissing = dubbed.isEmpty;
+    pool = dubbed.isEmpty ? original : dubbed;
+  } else {
+    pool = original.isEmpty ? usable : original;
+  }
+
+  final candidates = pool.take(24).toList();
+  final checks = await Future.wait(
+    candidates.map((s) => playback.client.inspect(s, timeout: const Duration(seconds: 10))),
+  );
+  final options = <DownloadOption>[];
+  final seen = <String>{};
+  for (var i = 0; i < candidates.length; i++) {
+    final c = checks[i];
+    if (!c.ok || c.hls) continue;
+    final s = candidates[i];
+    final size = c.sizeBytes ?? s.sizeBytes;
+    // Mesmo arquivo em dois sites: fica só o primeiro.
+    if (size != null && !seen.add('${s.height}-${(size / (1 << 20)).round()}')) continue;
+    options.add(DownloadOption(source: s, sizeBytes: size));
+  }
+  final indexed = options.asMap().entries.toList()
+    ..sort((a, b) {
+      final sa = a.value.sizeBytes, sb = b.value.sizeBytes;
+      if (sa != null && sb != null && sa != sb) return sa.compareTo(sb);
+      if (sa == null && sb != null) return 1; // tamanho desconhecido vai para o fim
+      if (sa != null && sb == null) return -1;
+      return a.key.compareTo(b.key);
+    });
+  return (indexed.map((e) => e.value).toList(), dubbedMissing);
+}
+
+enum DownloadState { queued, running, paused, done, failed }
+
+/// Um filme ou episódio baixado (ou baixando).
+class DownloadItem {
+  DownloadItem({
+    required this.taskId,
+    required this.videoId,
+    required this.meta,
+    required this.mode,
+    required this.url,
+    required this.fileName,
+    required this.quality,
+    required this.audioLabel,
+    required this.created,
+    this.headers = const {},
+    this.season,
+    this.episode,
+    this.episodeTitle,
+    this.episodeThumb,
+    this.sizeBytes,
+    this.subtitleFile,
+    this.state = DownloadState.queued,
+    this.progress = 0,
+  });
+
+  final String taskId;
+  final String videoId;
+
+  /// O filme, ou a série a que o episódio pertence.
+  final MetaPreview meta;
+  final AudioMode mode;
+  final String url;
+  final Map<String, String> headers;
+  final String fileName;
+  final String quality;
+  final String audioLabel;
+  final DateTime created;
+  final int? season;
+  final int? episode;
+  final String? episodeTitle;
+  final String? episodeThumb;
+  int? sizeBytes;
+  String? subtitleFile;
+  DownloadState state;
+  double progress;
+
+  /// Velocidade atual em MB/s (só enquanto baixa; não é salva).
+  double speed = -1;
+
+  bool get isEpisode => season != null;
+  bool get isDone => state == DownloadState.done;
+  bool get isActive => state == DownloadState.queued || state == DownloadState.running;
+
+  String get title => isEpisode ? '${meta.name} · T$season:E$episode' : meta.name;
+
+  Episode? get asEpisode => isEpisode
+      ? Episode(
+          id: videoId,
+          season: season!,
+          number: episode!,
+          title: episodeTitle ?? 'Episódio',
+          thumbnail: episodeThumb,
+        )
+      : null;
+
+  Map<String, dynamic> toJson() => {
+    'taskId': taskId,
+    'videoId': videoId,
+    'meta': meta.toJson(),
+    'mode': mode.name,
+    'url': url,
+    'headers': headers,
+    'fileName': fileName,
+    'quality': quality,
+    'audioLabel': audioLabel,
+    'created': created.millisecondsSinceEpoch,
+    'season': season,
+    'episode': episode,
+    'episodeTitle': episodeTitle,
+    'episodeThumb': episodeThumb,
+    'sizeBytes': sizeBytes,
+    'subtitleFile': subtitleFile,
+    'state': state.name,
+    'progress': progress,
+  };
+
+  static DownloadItem? fromJson(dynamic j) {
+    if (j is! Map) return null;
+    try {
+      return DownloadItem(
+        taskId: j['taskId'] as String,
+        videoId: j['videoId'] as String,
+        meta: MetaPreview.fromJson(Map<String, dynamic>.from(j['meta'] as Map)),
+        mode: AudioMode.values.asNameMap()[j['mode']] ?? AudioMode.legendado,
+        url: j['url'] as String,
+        headers: Map<String, String>.from((j['headers'] as Map?) ?? const {}),
+        fileName: j['fileName'] as String,
+        quality: (j['quality'] as String?) ?? 'HD',
+        audioLabel: (j['audioLabel'] as String?) ?? '',
+        created: DateTime.fromMillisecondsSinceEpoch((j['created'] as num?)?.toInt() ?? 0),
+        season: (j['season'] as num?)?.toInt(),
+        episode: (j['episode'] as num?)?.toInt(),
+        episodeTitle: j['episodeTitle'] as String?,
+        episodeThumb: j['episodeThumb'] as String?,
+        sizeBytes: (j['sizeBytes'] as num?)?.toInt(),
+        subtitleFile: j['subtitleFile'] as String?,
+        state: DownloadState.values.asNameMap()[j['state']] ?? DownloadState.failed,
+        progress: (j['progress'] as num?)?.toDouble() ?? 0,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// Downloads em segundo plano (continuam com o app fechado), salvos na pasta do app.
+class Downloads extends ChangeNotifier {
+  Downloads({Playback? playback}) : _playback = playback ?? Playback.instance;
+  static final instance = Downloads();
+
+  final Playback _playback;
+  static const _key = 'sabuflix.downloads';
+  static const _group = 'sabuflix';
+  static const _folder = 'downloads';
+  static const _agent =
+      'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36';
+
+  final _items = <String, DownloadItem>{};
+  SharedPreferences? _prefs;
+  String? _dir;
+  bool _ready = false;
+  Timer? _saveDebounce;
+
+  List<DownloadItem> get items => _items.values.toList()..sort((a, b) => b.created.compareTo(a.created));
+
+  /// Espaço ocupado pelos downloads concluídos.
+  int get usedBytes => _items.values.where((i) => i.isDone).fold(0, (sum, i) => sum + (i.sizeBytes ?? 0));
+
+  DownloadItem? forVideo(String videoId) {
+    DownloadItem? found;
+    for (final i in _items.values) {
+      if (i.videoId != videoId) continue;
+      if (i.isDone) return i;
+      found ??= i;
+    }
+    return found;
+  }
+
+  /// Download concluído e com o arquivo ainda no aparelho.
+  DownloadItem? playable(String videoId) {
+    final i = forVideo(videoId);
+    if (i == null || !i.isDone) return null;
+    final path = filePath(i);
+    return path != null && File(path).existsSync() ? i : null;
+  }
+
+  String? filePath(DownloadItem i) => _dir == null ? null : '$_dir/${i.fileName}';
+  String? subtitlePath(DownloadItem i) => _dir == null || i.subtitleFile == null ? null : '$_dir/${i.subtitleFile}';
+
+  /// Idioma da legenda baixada ("pob", "por", "eng"), tirado do nome do arquivo.
+  String? subtitleLang(DownloadItem i) {
+    final parts = i.subtitleFile?.split('.');
+    return parts != null && parts.length >= 3 ? parts[parts.length - 2] : null;
+  }
+
+  Future<void> init() async {
+    try {
+      _prefs = await SharedPreferences.getInstance();
+      final raw = jsonDecode(_prefs!.getString(_key) ?? '[]');
+      if (raw is List) {
+        for (final j in raw) {
+          if (DownloadItem.fromJson(j) case final item?) _items[item.taskId] = item;
+        }
+      }
+      _dir = '${(await getApplicationDocumentsDirectory()).path}/$_folder';
+      notifyListeners();
+
+      final fd = bd.FileDownloader();
+      fd.configureNotification(
+        running: const bd.TaskNotification('Baixando', '{displayName}'),
+        complete: const bd.TaskNotification('Pronto para assistir', '{displayName}'),
+        error: const bd.TaskNotification('O download falhou', '{displayName}'),
+        paused: const bd.TaskNotification('Download pausado', '{displayName}'),
+        progressBar: true,
+      );
+      // Filmes passam de 9 minutos para baixar: roda como serviço em primeiro plano.
+      await fd.configure(androidConfig: [(bd.Config.runInForeground, bd.Config.always)]);
+      fd.updates.listen(_onUpdate);
+      await fd.start(autoCleanDatabase: true);
+      _ready = true;
+      await _reconcile();
+    } catch (e) {
+      debugPrint('Downloads indisponíveis: $e');
+    }
+  }
+
+  /// Acerta o estado do que mudou com o app fechado.
+  Future<void> _reconcile() async {
+    final db = bd.FileDownloader().database;
+    for (final item in _items.values.where((i) => !i.isDone).toList()) {
+      final rec = await db.recordForId(item.taskId);
+      if (rec != null) {
+        _applyStatus(item, rec.status);
+        if (rec.progress >= 0) item.progress = rec.progress;
+      } else if (item.state != DownloadState.failed) {
+        final path = filePath(item);
+        item.state = path != null && File(path).existsSync() && item.progress >= 1
+            ? DownloadState.done
+            : DownloadState.failed;
+      }
+    }
+    _save();
+    notifyListeners();
+  }
+
+  void _applyStatus(DownloadItem item, bd.TaskStatus status) {
+    item.state = switch (status) {
+      bd.TaskStatus.enqueued || bd.TaskStatus.waitingToRetry => DownloadState.queued,
+      bd.TaskStatus.running => DownloadState.running,
+      bd.TaskStatus.paused => DownloadState.paused,
+      bd.TaskStatus.complete => DownloadState.done,
+      bd.TaskStatus.notFound || bd.TaskStatus.failed || bd.TaskStatus.canceled => DownloadState.failed,
+    };
+    if (item.state == DownloadState.done) item.progress = 1;
+    if (item.state != DownloadState.running) item.speed = -1;
+  }
+
+  void _onUpdate(bd.TaskUpdate u) {
+    final item = _items[u.task.taskId];
+    if (item == null) return;
+    switch (u) {
+      case bd.TaskStatusUpdate():
+        _applyStatus(item, u.status);
+        _save();
+      case bd.TaskProgressUpdate():
+        if (u.progress >= 0 && u.progress <= 1) {
+          item.progress = u.progress;
+          if (item.state == DownloadState.queued) item.state = DownloadState.running;
+        }
+        if (u.expectedFileSize > 0) item.sizeBytes = u.expectedFileSize;
+        item.speed = u.networkSpeed;
+        _saveSoon();
+    }
+    notifyListeners();
+  }
+
+  /// Começa a baixar. Se o vídeo já estiver baixado ou baixando, devolve o existente.
+  Future<DownloadItem> start({
+    required MetaPreview meta,
+    Episode? episode,
+    required DownloadOption option,
+    required AudioMode mode,
+  }) async {
+    final videoId = episode?.id ?? meta.id;
+    final existing = forVideo(videoId);
+    if (existing != null && existing.state != DownloadState.failed) return existing;
+    if (existing != null) await delete(existing);
+
+    await _askNotifications();
+    final s = option.source;
+    final taskId = 'sx${DateTime.now().microsecondsSinceEpoch}';
+    final ext =
+        RegExp(
+          r'\.(mkv|mp4|avi|webm|mov|m4v)$',
+          caseSensitive: false,
+        ).firstMatch(Uri.parse(s.url).path)?.group(0)?.toLowerCase() ??
+        '.mkv';
+    final headers = {'User-Agent': _agent, ...s.headers};
+    final item = DownloadItem(
+      taskId: taskId,
+      videoId: videoId,
+      meta: meta,
+      mode: mode,
+      url: s.url,
+      headers: headers,
+      fileName: '$taskId$ext',
+      quality: s.qualityLabel,
+      audioLabel: s.audioLabel,
+      created: DateTime.now(),
+      season: episode?.season,
+      episode: episode?.number,
+      episodeTitle: episode?.title,
+      episodeThumb: episode?.thumbnail,
+      sizeBytes: option.sizeBytes,
+    );
+    _items[taskId] = item;
+    _save();
+    notifyListeners();
+    await _enqueue(item);
+    unawaited(_fetchSubtitle(item, meta.type));
+    return item;
+  }
+
+  Future<void> _enqueue(DownloadItem item) async {
+    var ok = false;
+    try {
+      ok =
+          _ready &&
+          await bd.FileDownloader().enqueue(
+            bd.DownloadTask(
+              taskId: item.taskId,
+              url: item.url,
+              filename: item.fileName,
+              headers: item.headers,
+              directory: _folder,
+              baseDirectory: bd.BaseDirectory.applicationDocuments,
+              group: _group,
+              updates: bd.Updates.statusAndProgress,
+              retries: 3,
+              displayName: item.title,
+              metaData: item.videoId,
+              transferHints: const {bd.TransferHint.userInitiated, bd.TransferHint.largeFile},
+            ),
+          );
+    } catch (_) {
+      ok = false;
+    }
+    if (!ok) {
+      item.state = DownloadState.failed;
+      _save();
+      notifyListeners();
+    }
+  }
+
+  Future<void> _askNotifications() async {
+    try {
+      final p = bd.FileDownloader().permissions;
+      if (await p.status(bd.PermissionType.notifications) != bd.PermissionStatus.granted) {
+        await p.request(bd.PermissionType.notifications);
+      }
+    } catch (_) {}
+  }
+
+  /// Baixa junto a legenda em português (ou inglês), para o modo legendado sem internet.
+  Future<void> _fetchSubtitle(DownloadItem item, String type) async {
+    try {
+      final (_, subs) = await _playback.fetchAll(type, item.videoId);
+      if (subs.isEmpty || _dir == null) return;
+      final res = await http.get(Uri.parse(subs.first.url)).timeout(const Duration(seconds: 30));
+      if (res.statusCode != 200 || res.bodyBytes.length < 20) return;
+      await Directory(_dir!).create(recursive: true);
+      final name = '${item.taskId}.${subs.first.lang}.srt';
+      await File('$_dir/$name').writeAsBytes(res.bodyBytes);
+      item.subtitleFile = name;
+      _save();
+    } catch (_) {}
+  }
+
+  Future<bd.Task?> _task(DownloadItem item) async =>
+      await bd.FileDownloader().taskForId(item.taskId) ??
+      (await bd.FileDownloader().database.recordForId(item.taskId))?.task;
+
+  Future<void> pause(DownloadItem item) async {
+    final t = await _task(item);
+    if (t is bd.DownloadTask) await bd.FileDownloader().pause(t);
+  }
+
+  Future<void> resume(DownloadItem item) async {
+    final t = await _task(item);
+    if (t is bd.DownloadTask && await bd.FileDownloader().resume(t)) return;
+    await retry(item);
+  }
+
+  /// Recomeça um download que falhou, com o mesmo link.
+  Future<void> retry(DownloadItem item) async {
+    item
+      ..state = DownloadState.queued
+      ..progress = 0;
+    notifyListeners();
+    try {
+      await bd.FileDownloader().database.deleteRecordWithId(item.taskId);
+    } catch (_) {}
+    await _enqueue(item);
+  }
+
+  Future<void> delete(DownloadItem item) async {
+    _items.remove(item.taskId);
+    _save();
+    notifyListeners();
+    try {
+      await bd.FileDownloader().cancelTaskWithId(item.taskId);
+      await bd.FileDownloader().database.deleteRecordWithId(item.taskId);
+    } catch (_) {}
+    for (final path in [filePath(item), subtitlePath(item)]) {
+      if (path == null) continue;
+      try {
+        final f = File(path);
+        if (f.existsSync()) await f.delete();
+      } catch (_) {}
+    }
+  }
+
+  void _saveSoon() {
+    _saveDebounce?.cancel();
+    _saveDebounce = Timer(const Duration(seconds: 3), _save);
+  }
+
+  void _save() {
+    _saveDebounce?.cancel();
+    _prefs?.setString(_key, jsonEncode(_items.values.map((i) => i.toJson()).toList()));
+  }
+}

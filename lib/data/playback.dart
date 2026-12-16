@@ -142,6 +142,11 @@ class Playback extends ChangeNotifier {
     return (results.expand((e) => e).toList(), sortSubtitles(subs.expand((e) => e)));
   }
 
+  AddonClient get client => _client;
+
+  /// Fontes (sem ordenar) e legendas já ordenadas de um filme ou episódio.
+  Future<(List<StreamSource>, List<SubtitleSource>)> fetchAll(String type, String id) => _fetch(type, id);
+
   /// Busca as fontes antes do clique em "Assistir", para o play ser imediato.
   void prefetch(String type, String id) => unawaited(_fetch(type, id));
 

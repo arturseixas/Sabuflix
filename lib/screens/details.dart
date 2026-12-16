@@ -9,6 +9,7 @@ import '../data/models.dart';
 import '../data/playback.dart';
 import '../widgets/actions.dart';
 import '../widgets/common.dart';
+import '../widgets/download_ui.dart';
 import '../widgets/playback_ui.dart';
 import '../widgets/posters.dart';
 import 'player.dart';
@@ -323,6 +324,10 @@ class _Header extends StatelessWidget {
               onTap: d == null ? null : () => _versions(context, d),
             ),
             const SizedBox(width: 8),
+            if (!meta.isSeries) ...[
+              DownloadIcon(videoId: meta.id, onTap: () => showDownloadSheet(context, meta)),
+              const SizedBox(width: 8),
+            ],
             ListenableBuilder(
               listenable: Library.instance,
               builder: (context, _) {
@@ -587,6 +592,12 @@ class _EpisodeTile extends StatelessWidget {
                   ],
                 ],
               ),
+            ),
+            DownloadIcon(
+              videoId: e.id,
+              size: 36,
+              bordered: false,
+              onTap: () => showDownloadSheet(context, detail.preview, episode: e),
             ),
           ],
         ),

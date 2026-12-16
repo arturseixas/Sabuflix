@@ -37,6 +37,10 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Só ARM: todo celular Android. Evita bibliotecas x86 soltas (e 16 MB) no APK.
+        ndk {
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a")
+        }
     }
 
     signingConfigs {
