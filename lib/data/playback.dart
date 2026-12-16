@@ -139,7 +139,7 @@ class Playback extends ChangeNotifier {
   Future<(List<StreamSource>, List<SubtitleSource>)> _fetch(
     String type,
     String id, {
-    Duration patience = const Duration(seconds: 8),
+    Duration patience = const Duration(seconds: 4),
   }) async {
     final streamAddons = [..._client.byRole(AddonRole.original), ..._client.byRole(AddonRole.dubbed)];
     final subAddons = _client.byRole(AddonRole.subtitles).toList();
@@ -187,8 +187,21 @@ class Playback extends ChangeNotifier {
     Duration patience = const Duration(seconds: 8),
   }) => _fetch(type, id, patience: patience);
 
-  /// Busca as fontes antes do clique em "Assistir", para o play ser imediato.
-  void prefetch(String type, String id) => unawaited(_fetch(type, id));
+  /// Busca e testa as fontes antes do clique em "Assistir", para o play ser imediato.
+  void prefetch(String type, String id, {bool indianTitle = false}) =>
+      unawaited(resolve(type, id, indianTitle: indianTitle).catchError((_) => _emptyPlan));
+
+  static const _emptyPlan = PlaybackPlan(
+    requested: AudioMode.legendado,
+    effective: AudioMode.legendado,
+    sources: [],
+    subtitles: [],
+  );
+
+  /// Planos prontos (fontes testadas) por título e modo. Valem pouco tempo:
+  /// links assinados expiram.
+  final _plans = <String, (DateTime, Future<PlaybackPlan>)>{};
+  static const _planTtl = Duration(minutes: 4);
 
   /// Todas as versões, na ordem da escolha automática (para a lista de versões).
   Future<List<StreamSource>> versions(String type, String id, AudioMode mode, {bool indianTitle = false}) async {
@@ -202,43 +215,59 @@ class Playback extends ChangeNotifier {
       : mode;
 
   /// Monta o plano de reprodução: ordena as fontes, testa as melhores em paralelo
-  /// e coloca na frente a primeira que respondeu. Se [preferred] vier (escolha
-  /// manual), ela vai primeiro e as outras ficam de reserva.
+  /// e coloca na frente a melhor que respondeu rápido. Se [preferred] vier
+  /// (escolha manual), ela vai primeiro e as outras ficam de reserva.
+  /// O plano automático fica guardado alguns minutos (o da página do título é
+  /// reaproveitado no play).
   Future<PlaybackPlan> resolve(
     String type,
     String id, {
     AudioMode? mode,
     StreamSource? preferred,
     bool indianTitle = false,
-  }) async {
+  }) {
     final requested = mode ?? _mode;
+    if (preferred != null) return _resolve(type, id, requested, preferred, indianTitle);
+    final key = '$type|$id|${requested.name}';
+    final hit = _plans[key];
+    if (hit != null && DateTime.now().difference(hit.$1) < _planTtl) return hit.$2;
+    final future = _resolve(type, id, requested, null, indianTitle);
+    _plans[key] = (DateTime.now(), future);
+    future.then(
+      (plan) {
+        if (plan.isEmpty) _plans.remove(key); // sem fontes: tenta de novo da próxima vez
+      },
+      onError: (_) {
+        _plans.remove(key);
+      },
+    );
+    return future;
+  }
+
+  /// Esquece o plano guardado (quando nenhuma fonte dele abriu).
+  void forget(String type, String id) => _plans.removeWhere((k, _) => k.startsWith('$type|$id|'));
+
+  Future<PlaybackPlan> _resolve(
+    String type,
+    String id,
+    AudioMode requested,
+    StreamSource? preferred,
+    bool indianTitle,
+  ) async {
     final (all, subtitles) = await _fetch(type, id);
     final effective = _effective(all, requested);
-    var ranked = rankSources(all, effective, indianTitle: indianTitle);
+    final ranked = rankSources(all, effective, indianTitle: indianTitle);
 
     if (preferred != null) {
-      ranked = [preferred, ...ranked.where((s) => s != preferred)];
-      return PlaybackPlan(requested: requested, effective: effective, sources: ranked, subtitles: subtitles);
+      return PlaybackPlan(
+        requested: requested,
+        effective: effective,
+        sources: [preferred, ...ranked.where((s) => s != preferred)],
+        subtitles: subtitles,
+      );
     }
 
-    // Testa em lotes de 6, em paralelo, até achar uma que responda.
-    final verified = <String>{};
-    final failed = <StreamSource>[];
-    StreamSource? first;
-    for (var i = 0; i < ranked.length && i < 24 && first == null; i += 6) {
-      final batch = ranked.skip(i).take(6).toList();
-      final probes = {for (final s in batch) s: _client.probe(s)};
-      for (final s in batch) {
-        if (await probes[s]!) {
-          first = s;
-          verified.add(s.url);
-          break;
-        }
-        failed.add(s);
-      }
-    }
-    // Links que falharam no teste vão para o fim (o teste pode errar), não somem.
-    final ordered = [?first, ...ranked.where((s) => s != first && !failed.contains(s)), ...failed];
+    final (ordered, verified) = await _race(ranked);
     return PlaybackPlan(
       requested: requested,
       effective: effective,
@@ -246,6 +275,55 @@ class Playback extends ChangeNotifier {
       subtitles: subtitles,
       verified: verified,
     );
+  }
+
+  /// Testa as 10 melhores ao mesmo tempo. Se a primeira responder, é ela. Senão,
+  /// passado [grace], fica a mais bem colocada entre as que já responderam
+  /// (as lentas ficam para trás). Sem nenhuma resposta ainda, a primeira que vier.
+  Future<(List<StreamSource>, Set<String>)> _race(
+    List<StreamSource> ranked, {
+    Duration grace = const Duration(milliseconds: 1500),
+  }) async {
+    final top = ranked.take(10).toList();
+    if (top.isEmpty) return (ranked, <String>{});
+    final results = List<bool?>.filled(top.length, null);
+    final decided = Completer<void>();
+    var graceOver = false;
+
+    void check() {
+      if (decided.isCompleted) return;
+      final firstOk = results.indexWhere((r) => r == true);
+      final allDone = results.every((r) => r != null);
+      // A melhor colocada respondeu, ou todas acima dela já falharam.
+      final bestReady = firstOk >= 0 && results.take(firstOk).every((r) => r == false);
+      if (bestReady || allDone || (graceOver && firstOk >= 0)) decided.complete();
+    }
+
+    for (final (i, s) in top.indexed) {
+      _client.probe(s).then((ok) {
+        results[i] = ok;
+        check();
+      });
+    }
+    final timer = Timer(grace, () {
+      graceOver = true;
+      check();
+    });
+    await decided.future;
+    timer.cancel();
+
+    final passed = [
+      for (final (i, s) in top.indexed)
+        if (results[i] == true) s,
+    ];
+    final failed = [
+      for (final (i, s) in top.indexed)
+        if (results[i] == false) s,
+    ];
+    // Quem respondeu primeiro (na ordem da nota), depois quem ainda não respondeu,
+    // e por último os que falharam (o teste pode errar, então não somem).
+    final ordered = [...passed, ...ranked.where((s) => !passed.contains(s) && !failed.contains(s)), ...failed];
+    return (ordered, {for (final s in passed) s.url});
   }
 }
 

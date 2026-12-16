@@ -122,9 +122,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _configureMpv() async {
-    await _setMpv('network-timeout', '25');
+    await _setMpv('network-timeout', '10');
     await _setMpv('demuxer-readahead-secs', '90');
     await _setMpv('cache', 'yes');
+    // HLS: a variante mais alta até ~6 Mbps (o padrão do mpv é a máxima, que
+    // demora a começar e engasga no 4G).
+    await _setMpv('hls-bitrate', '6000000');
+    // Começa a tocar sem analisar o arquivo por muito tempo.
+    await _setMpv('demuxer-lavf-analyzeduration', '1.5');
+    await _setMpv('force-seekable', 'yes');
     // Prefere faixas em português quando o arquivo não diz nada.
     await _setMpv('slang', 'pt-BR,pob,pt,por');
   }
@@ -218,7 +224,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _tracksApplied = false;
     });
     // Sem resposta em alguns segundos, passa para a próxima fonte sem perguntar.
-    final patience = Duration(seconds: plan.verified.contains(source.url) ? 30 : 20);
+    final patience = Duration(seconds: plan.verified.contains(source.url) ? 12 : 8);
     _watchdog = Timer(patience, () {
       if (gen == _generation && !_started) _next();
     });
@@ -247,6 +253,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } else {
       _watchdog?.cancel();
       _player.stop();
+      // "Tentar de novo" busca e testa tudo outra vez, sem reaproveitar o plano.
+      Playback.instance.forget(widget.meta.type, widget.videoId);
       setState(() => _fatal = 'Não conseguimos abrir este título agora.');
     }
   }
@@ -271,7 +279,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _stallTimer?.cancel();
     if (!buffering || !_started) return;
     final gen = _generation;
-    _stallTimer = Timer(const Duration(seconds: 40), () {
+    _stallTimer = Timer(const Duration(seconds: 20), () {
       if (gen == _generation && _player.state.buffering && _index + 1 < (_plan?.sources.length ?? 0)) {
         _next();
       }

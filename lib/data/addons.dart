@@ -167,13 +167,27 @@ class AddonClient {
 
   /// Confere se o link responde com vídeo, pedindo só o primeiro byte.
   /// Pega links expirados (403), removidos (404) e páginas HTML no lugar do arquivo.
-  Future<bool> probe(StreamSource s, {Duration timeout = const Duration(seconds: 8)}) async =>
+  Future<bool> probe(StreamSource s, {Duration timeout = const Duration(seconds: 6)}) async =>
       (await inspect(s, timeout: timeout)).ok;
 
-  /// Como [probe], mas também devolve o tamanho real do arquivo (do Content-Range)
-  /// e se o link é uma playlist HLS (que toca, mas não dá para baixar como arquivo).
-  Future<LinkCheck> inspect(StreamSource s, {Duration timeout = const Duration(seconds: 8)}) async {
+  final _checks = <String, (DateTime, Future<LinkCheck>)>{};
+  static const _checkTtl = Duration(minutes: 5);
+
+  /// Como [probe], mas também devolve o tamanho real do arquivo (do Content-Range),
+  /// se o link é streaming em pedaços (HLS/DASH) e quanto o servidor demorou a
+  /// responder. O resultado fica guardado por alguns minutos: o teste feito ao
+  /// abrir a página do título é reaproveitado no play e nos downloads.
+  Future<LinkCheck> inspect(StreamSource s, {Duration timeout = const Duration(seconds: 6)}) {
+    final hit = _checks[s.url];
+    if (hit != null && DateTime.now().difference(hit.$1) < _checkTtl) return hit.$2;
+    final future = _inspect(s, timeout);
+    _checks[s.url] = (DateTime.now(), future);
+    return future;
+  }
+
+  Future<LinkCheck> _inspect(StreamSource s, Duration timeout) async {
     StreamSubscription<List<int>>? sub;
+    final sw = Stopwatch()..start();
     try {
       final req = http.Request('GET', Uri.parse(s.url))
         ..followRedirects = true
@@ -194,7 +208,7 @@ class AddonClient {
       } else if (res.statusCode == 200) {
         size = int.tryParse(res.headers['content-length'] ?? '');
       }
-      return LinkCheck(ok: true, sizeBytes: size != null && size > 1024 ? size : null, hls: hls);
+      return LinkCheck(ok: true, sizeBytes: size != null && size > 1024 ? size : null, hls: hls, latency: sw.elapsed);
     } catch (_) {
       return const LinkCheck.dead();
     } finally {
@@ -205,9 +219,12 @@ class AddonClient {
 
 /// Resultado do teste de um link.
 class LinkCheck {
-  const LinkCheck({required this.ok, this.sizeBytes, this.hls = false});
-  const LinkCheck.dead() : ok = false, sizeBytes = null, hls = false;
+  const LinkCheck({required this.ok, this.sizeBytes, this.hls = false, this.latency = Duration.zero});
+  const LinkCheck.dead() : ok = false, sizeBytes = null, hls = false, latency = Duration.zero;
   final bool ok;
   final int? sizeBytes;
   final bool hls;
+
+  /// Tempo até o servidor começar a responder.
+  final Duration latency;
 }

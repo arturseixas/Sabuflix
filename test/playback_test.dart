@@ -41,6 +41,7 @@ Map<String, dynamic> dubbedStream(String url, String title) => {
 
 void main() {
   penguplayTests();
+  speedTests();
   group('leitura das fontes', () {
     test('ignora avisos, doações e links externos; lê qualidade, tamanho e áudio', () {
       final list = hdhubStreams();
@@ -236,7 +237,8 @@ void main() {
       final plan = await p.resolve('movie', 'tt0816692', mode: AudioMode.legendado);
       expect(plan.effective, AudioMode.legendado);
       expect(plan.sources.first, ranked[1]);
-      expect(plan.verified, {ranked[1].url});
+      expect(plan.verified, contains(ranked[1].url));
+      expect(plan.verified, isNot(contains(ranked.first.url)));
       expect(plan.sources.last, ranked.first);
       expect(plan.subtitles.first.lang, 'pob');
       // Manifesto do dublado não carregou, mas a busca de fontes foi feita mesmo assim.
@@ -392,5 +394,81 @@ void penguplayTests() {
     final (later, _) = await p.fetchAll('movie', 'tt1', patience: const Duration(milliseconds: 50));
     // O lento chegou no cache e entra na ordem dos addons.
     expect(later.map((s) => s.url), ['https://s.test/1', 'https://f.test/1']);
+  });
+}
+
+void speedTests() {
+  group('rapidez', () {
+    const a = Addon(id: 'a', role: AddonRole.original, manifestUrl: 'https://a.test/manifest.json');
+    // Três fontes: a melhor (1080p) tem servidor lento, a segunda (720p) responde na hora.
+    final streams = [
+      {'name': 'X 1080p', 'url': 'https://slow.test/1080'},
+      {'name': 'X 720p', 'url': 'https://fast.test/720'},
+      {'name': 'X 480p', 'url': 'https://dead.test/480'},
+    ];
+
+    Playback make(Map<String, int> probeCalls) => Playback(
+      client: AddonClient(
+        addons: const [a],
+        client: MockClient((req) async {
+          if (req.url.path.endsWith('manifest.json')) return http.Response('{}', 404);
+          if (req.url.host == 'a.test') return jsonResponse(jsonEncode({'streams': streams}));
+          probeCalls.update(req.url.host, (n) => n + 1, ifAbsent: () => 1);
+          if (req.url.host == 'slow.test') await Future<void>.delayed(const Duration(seconds: 4));
+          if (req.url.host == 'dead.test') return http.Response('gone', 404);
+          return http.Response('xx', 206, headers: {'content-type': 'video/mp4'});
+        }),
+      ),
+    );
+
+    test('não espera o servidor lento: toca a melhor que respondeu em ~1,5 s', () async {
+      final calls = <String, int>{};
+      final p = make(calls);
+      final sw = Stopwatch()..start();
+      final plan = await p.resolve('movie', 'tt1', mode: AudioMode.legendado);
+      expect(sw.elapsed, lessThan(const Duration(milliseconds: 2500)));
+      expect(plan.sources.map((s) => s.url), [
+        'https://fast.test/720',
+        'https://slow.test/1080',
+        'https://dead.test/480',
+      ]);
+      expect(plan.verified, {'https://fast.test/720'});
+    });
+
+    test('a melhor responde na hora: não espera o resto', () async {
+      final calls = <String, int>{};
+      final p = Playback(
+        client: AddonClient(
+          addons: const [a],
+          client: MockClient((req) async {
+            if (req.url.path.endsWith('manifest.json')) return http.Response('{}', 404);
+            if (req.url.host == 'a.test') return jsonResponse(jsonEncode({'streams': streams}));
+            if (req.url.host != 'slow.test') await Future<void>.delayed(const Duration(seconds: 4));
+            return http.Response('xx', 206, headers: {'content-type': 'video/mp4'});
+          }),
+        ),
+      );
+      final sw = Stopwatch()..start();
+      final plan = await p.resolve('movie', 'tt1', mode: AudioMode.legendado);
+      expect(sw.elapsed, lessThan(const Duration(milliseconds: 1000)));
+      expect(plan.sources.first.url, 'https://slow.test/1080');
+      expect(calls, isEmpty);
+    });
+
+    test('o plano da página do título é reaproveitado no play', () async {
+      final calls = <String, int>{};
+      final p = make(calls);
+      p.prefetch('movie', 'tt1');
+      await Future<void>.delayed(const Duration(milliseconds: 2000));
+      final sw = Stopwatch()..start();
+      final plan = await p.resolve('movie', 'tt1');
+      expect(sw.elapsed, lessThan(const Duration(milliseconds: 50)));
+      expect(plan.sources.first.url, 'https://fast.test/720');
+      expect(calls['fast.test'], 1); // testado uma vez só
+
+      p.forget('movie', 'tt1');
+      final again = p.resolve('movie', 'tt1');
+      expect(identical(again, p.resolve('movie', 'tt1')), isTrue); // pedidos juntos dividem o mesmo plano
+    });
   });
 }
