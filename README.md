@@ -33,15 +33,18 @@ O app fala o protocolo de addons do Stremio, mas esconde as fontes: o usuário s
 |---|---|---|
 | Catálogo e metadados | Cinemeta | `/catalog`, `/meta` |
 | Áudio original | HdHub | `/stream/{type}/{id}.json` |
+| Áudio original | PenguPlay | `/stream/{type}/{id}.json` (+ legendas) |
 | Dublado (pt-BR) | FrostStream | `/stream/{type}/{id}.json` |
-| Legendas | OpenSubtitles v3 | `/subtitles/{type}/{id}.json` |
+| Legendas | OpenSubtitles v3, PenguPlay | `/subtitles/{type}/{id}.json` |
 
 As URLs ficam em `lib/data/addons.dart` (`Addon.defaults`). Como a escolha funciona:
 
-1. Busca as fontes de todos os addons em paralelo (já ao abrir a página do título).
+1. Busca as fontes de todos os addons em paralelo (já ao abrir a página do título). Não espera o
+   mais lento: depois de ~8 s, se já há fontes, segue com elas; o resto entra no cache.
 2. Descarta o que não toca direto: torrents, links externos, avisos e doações.
-3. Ordena por nota (`StreamSource.score`): 1080p leve primeiro, 4K enorme, remux e
-   "download only" no fim; áudio coerente com Legendado/Dublado.
+3. Ordena por nota (`StreamSource.score`): 1080p leve primeiro, 4K enorme, remux,
+   "download only" e taxa de bits alta no fim; áudio coerente com Legendado/Dublado. Dublagens
+   estrangeiras ("Russian dub") e legendas gravadas na imagem ("Arabic sub audio") vão para o fim.
 4. Testa as melhores em paralelo pedindo 1 byte (pega links expirados, removidos ou páginas HTML)
    e toca a primeira que responder.
 5. Se a fonte não abrir em ~20 s, der erro ou travar carregando, o player passa sozinho para a

@@ -133,19 +133,59 @@ class Playback extends ChangeNotifier {
 
   // ------------------------------------------------------------------ fontes
 
-  Future<(List<StreamSource>, List<SubtitleSource>)> _fetch(String type, String id) async {
+  /// Pergunta a todos os addons em paralelo. Não espera o mais lento: passado
+  /// [patience], se já há fontes, segue com elas (o resto continua chegando no
+  /// cache e aparece na próxima vez). Sem nenhuma fonte, espera todos.
+  Future<(List<StreamSource>, List<SubtitleSource>)> _fetch(
+    String type,
+    String id, {
+    Duration patience = const Duration(seconds: 8),
+  }) async {
     final streamAddons = [..._client.byRole(AddonRole.original), ..._client.byRole(AddonRole.dubbed)];
-    final results = await Future.wait([for (final a in streamAddons) _client.streams(a, type, id)]);
-    final subs = await Future.wait([
-      for (final a in _client.byRole(AddonRole.subtitles)) _client.subtitles(a, type, id),
-    ]);
-    return (results.expand((e) => e).toList(), sortSubtitles(subs.expand((e) => e)));
+    final subAddons = _client.byRole(AddonRole.subtitles).toList();
+    final streams = List<List<StreamSource>?>.filled(streamAddons.length, null);
+    final subs = List<List<SubtitleSource>?>.filled(subAddons.length, null);
+    final done = Completer<void>();
+    var pending = streamAddons.length + subAddons.length;
+    var patienceOver = false;
+
+    bool hasStreams() => streams.any((l) => l != null && l.isNotEmpty);
+    void check() {
+      if (done.isCompleted) return;
+      if (pending == 0 || (patienceOver && hasStreams())) done.complete();
+    }
+
+    for (final (i, a) in streamAddons.indexed) {
+      _client.streams(a, type, id).then((l) => streams[i] = l).whenComplete(() {
+        pending--;
+        check();
+      });
+    }
+    for (final (i, a) in subAddons.indexed) {
+      _client.subtitles(a, type, id).then((l) => subs[i] = l).whenComplete(() {
+        pending--;
+        check();
+      });
+    }
+    final timer = Timer(patience, () {
+      patienceOver = true;
+      check();
+    });
+    if (pending == 0) done.complete();
+    await done.future;
+    timer.cancel();
+    // Na ordem dos addons (não na de chegada), para o desempate ser estável.
+    return ([for (final l in streams) ...?l], sortSubtitles([for (final l in subs) ...?l]));
   }
 
   AddonClient get client => _client;
 
   /// Fontes (sem ordenar) e legendas já ordenadas de um filme ou episódio.
-  Future<(List<StreamSource>, List<SubtitleSource>)> fetchAll(String type, String id) => _fetch(type, id);
+  Future<(List<StreamSource>, List<SubtitleSource>)> fetchAll(
+    String type,
+    String id, {
+    Duration patience = const Duration(seconds: 8),
+  }) => _fetch(type, id, patience: patience);
 
   /// Busca as fontes antes do clique em "Assistir", para o play ser imediato.
   void prefetch(String type, String id) => unawaited(_fetch(type, id));

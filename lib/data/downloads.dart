@@ -33,10 +33,13 @@ String? formatBytes(int? bytes) {
 /// gravações de cinema, e junta o mesmo arquivo servido por sites diferentes.
 /// Retorna também se o modo Dublado ficou sem opções (e caiu no original).
 Future<(List<DownloadOption>, bool)> downloadOptions(Playback playback, String type, String id, AudioMode mode) async {
-  final (all, _) = await playback.fetchAll(type, id);
-  final usable = all.where((s) => !s.isHls && !s.camRip).toList();
+  // Para baixar vale esperar um pouco mais pelos addons lentos: o tamanho importa.
+  final (all, _) = await playback.fetchAll(type, id, patience: const Duration(seconds: 15));
+  final usable = all.where((s) => !s.isAdaptive && !s.camRip).toList();
   final dubbed = usable.where((s) => s.fromDubbedAddon || s.hasPortugueseAudio).toList();
-  final original = usable.where((s) => !s.fromDubbedAddon).toList();
+  // Sem dublagem estrangeira nem legenda fixa em outra língua: o menor arquivo
+  // costuma ser justamente uma dessas, e não é o que o usuário quer.
+  final original = usable.where((s) => s.suitsSubbed()).toList();
 
   var dubbedMissing = false;
   List<StreamSource> pool;
@@ -44,7 +47,7 @@ Future<(List<DownloadOption>, bool)> downloadOptions(Playback playback, String t
     dubbedMissing = dubbed.isEmpty;
     pool = dubbed.isEmpty ? original : dubbed;
   } else {
-    pool = original.isEmpty ? usable : original;
+    pool = original;
   }
 
   final candidates = pool.take(24).toList();

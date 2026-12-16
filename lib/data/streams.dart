@@ -138,27 +138,87 @@ class StreamSource {
   late final bool camRip = _has(r'\b(cam|camrip|hdcam|hdts|telesync|\bts\b|tc)\b');
   late final bool downloadOnly = _has(r'download\s*only');
   late final bool isHls = Uri.parse(url).path.toLowerCase().endsWith('.m3u8') || _has(r'\bhls\b');
+  late final bool isDash = Uri.parse(url).path.toLowerCase().endsWith('.mpd') || _has(r'\bdash\b');
 
-  /// Idiomas de áudio citados no nome do arquivo ou na descrição ("hi", "en", "pt"...).
-  late final Set<String> audioLanguages = {
-    if (_has(r'hindi')) 'hi',
-    if (_has(r'english|\beng\b')) 'en',
-    if (fromDubbedAddon || _has(r'portugu|dublad|pt-?br|\bdual\s?[aá]udio\b|nacional')) 'pt',
-    if (_has(r'spanish|espa[nñ]ol|latino|castellano')) 'es',
-    if (_has(r'french|fran[cç]ais|\bvff\b')) 'fr',
-    if (_has(r'japanese|\bjap\b')) 'ja',
-    if (_has(r'korean')) 'ko',
-    if (_has(r'tamil')) 'ta',
-    if (_has(r'telugu')) 'te',
-    if (_has(r'italian')) 'it',
-    if (_has(r'german|deutsch')) 'de',
+  /// Taxa de bits em Mbps, quando o addon informa ("~3.5 Mbps").
+  late final double? mbps = () {
+    final m = RegExp(r'(\d+(?:[.,]\d+)?)\s*mbps', caseSensitive: false).firstMatch(_text);
+    return m == null ? null : double.tryParse(m.group(1)!.replaceAll(',', '.'));
+  }();
+
+  /// Streaming em pedaços (HLS/DASH): toca, mas não vira um arquivo para baixar.
+  bool get isAdaptive => isHls || isDash;
+
+  static const _langCodes = {
+    'english': 'en', 'hindi': 'hi', 'portuguese': 'pt', 'português': 'pt', 'brazilian': 'pt', //
+    'spanish': 'es', 'latino': 'es', 'castellano': 'es', 'french': 'fr', 'russian': 'ru', 'arabic': 'ar',
+    'kurdish': 'ku', 'turkish': 'tr', 'indonesian': 'id', 'japanese': 'ja', 'korean': 'ko', 'chinese': 'zh',
+    'mandarin': 'zh', 'cantonese': 'zh', 'german': 'de', 'italian': 'it', 'tamil': 'ta', 'telugu': 'te',
+    'malayalam': 'ml', 'kannada': 'kn', 'bengali': 'bn', 'urdu': 'ur', 'punjabi': 'pa', 'persian': 'fa',
+    'thai': 'th', 'vietnamese': 'vi', 'filipino': 'tl', 'tagalog': 'tl', 'malay': 'ms', 'polish': 'pl',
+    'ukrainian': 'uk',
   };
 
+  static String? _code(String? word) => word == null ? null : _langCodes[word.toLowerCase()];
+
+  static final _dubRe = RegExp(r'([a-zà-ú]+)\s+dub(?:bed)?\b', caseSensitive: false);
+  static final _hardsubRe = RegExp(r'([a-zà-ú]+)\s+(?:sub(?:bed|s)?\s+audio|hard\s?subs?)\b', caseSensitive: false);
+  static final _audioTagRe = RegExp(r'audio:\s*([^\n•|]+)', caseSensitive: false);
+
+  /// Idioma da dublagem quando a fonte diz ("Russian dub", "Hindi Dubbed").
+  late final String? dubLanguage = _code(_dubRe.firstMatch(_text)?.group(1));
+
+  /// Legenda gravada na imagem ("Arabic sub audio"): não dá para desligar.
+  late final String? hardsubLanguage = _code(_hardsubRe.firstMatch(_text)?.group(1));
+
+  /// A fonte diz que o áudio é o original ("Original Audio").
+  late final bool originalAudio = _has(r'original\s+audio');
+
+  /// Idiomas listados em "Audio: English, Hindi".
+  late final Set<String> _taggedAudio = {
+    for (final word in (_audioTagRe.firstMatch(_text)?.group(1) ?? '').split(RegExp(r'[,/+&]|\band\b')))
+      ?_code(word.trim().split(' ').first),
+  };
+
+  /// Idiomas de áudio da fonte ("hi", "en", "pt"...). O que a fonte declara
+  /// (dublagem, "Audio:", "Original Audio") vale mais que palavras soltas no título.
+  late final Set<String> audioLanguages = () {
+    if (fromDubbedAddon) return {'pt'};
+    if (dubLanguage case final dub?) return {dub};
+    if (_taggedAudio.isNotEmpty) return _taggedAudio;
+    if (originalAudio || hardsubLanguage != null) return <String>{};
+    return {
+      if (_has(r'hindi')) 'hi',
+      if (_has(r'english|\beng\b')) 'en',
+      if (_has(r'portugu|dublad|pt-?br|\bdual\s?[aá]udio\b|nacional')) 'pt',
+      if (_has(r'spanish|espa[nñ]ol|latino|castellano')) 'es',
+      if (_has(r'french|fran[cç]ais|\bvff\b')) 'fr',
+      if (_has(r'japanese|\bjap\b')) 'ja',
+      if (_has(r'korean')) 'ko',
+      if (_has(r'tamil')) 'ta',
+      if (_has(r'telugu')) 'te',
+      if (_has(r'italian')) 'it',
+      if (_has(r'german|deutsch')) 'de',
+    };
+  }();
+
   bool get hasPortugueseAudio => audioLanguages.contains('pt');
+
+  /// Dublagem em outra língua (nem a original, nem português).
+  bool get foreignDub => dubLanguage != null && dubLanguage != 'pt' && dubLanguage != 'en';
+
+  /// Legenda fixa em outra língua que não o português.
+  bool get foreignHardsub => hardsubLanguage != null && hardsubLanguage != 'pt';
 
   /// Só áudio indiano (sem a faixa original) — ruim para "legendado" de um filme estrangeiro.
   bool get indianDubOnly =>
       audioLanguages.isNotEmpty && audioLanguages.every((l) => l == 'hi' || l == 'ta' || l == 'te');
+
+  /// Serve para o modo Legendado: áudio original e sem legenda fixa estrangeira.
+  bool suitsSubbed({bool indianTitle = false}) =>
+      !fromDubbedAddon &&
+      !foreignHardsub &&
+      (indianTitle ? dubLanguage == null || dubLanguage == 'hi' : !foreignDub && !indianDubOnly);
 
   // ---------------------------------------------------------------- apresentação
 
@@ -182,13 +242,23 @@ class StreamSource {
     if (remux) 'Remux',
     if (hdr) 'HDR',
     if (hevc) 'HEVC',
-    if (isHls) 'Streaming',
+    if (isAdaptive) 'Streaming',
   ].whereType<String>().join(' · ');
+
+  static const _ptNames = {
+    'en': 'inglês', 'hi': 'hindi', 'es': 'espanhol', 'fr': 'francês', 'ru': 'russo', 'ar': 'árabe', //
+    'ku': 'curdo', 'tr': 'turco', 'id': 'indonésio', 'ja': 'japonês', 'ko': 'coreano', 'zh': 'chinês',
+    'de': 'alemão', 'it': 'italiano', 'ta': 'tâmil', 'te': 'télugo', 'ml': 'malaiala', 'kn': 'canarês',
+    'bn': 'bengali', 'ur': 'urdu', 'pa': 'punjabi', 'fa': 'persa', 'th': 'tailandês', 'vi': 'vietnamita',
+    'tl': 'filipino', 'ms': 'malaio', 'pl': 'polonês', 'uk': 'ucraniano',
+  };
 
   /// Áudio em palavras, para a lista de versões.
   String get audioLabel {
-    if (fromDubbedAddon) return 'Dublado';
-    if (hasPortugueseAudio) return 'Dublado e original';
+    if (fromDubbedAddon || dubLanguage == 'pt') return 'Dublado';
+    if (foreignDub) return 'Dublado em ${_ptNames[dubLanguage] ?? 'outra língua'}';
+    if (foreignHardsub) return 'Original · legenda fixa em ${_ptNames[hardsubLanguage] ?? 'outra língua'}';
+    if (hasPortugueseAudio) return audioLanguages.length == 1 ? 'Dublado' : 'Dublado e original';
     final others = audioLanguages.difference({'hi', 'ta', 'te'});
     if (indianDubOnly) return 'Áudio em hindi';
     if (others.isNotEmpty && audioLanguages.contains('hi')) return 'Original + hindi';
@@ -226,6 +296,21 @@ class StreamSource {
     if (downloadOnly) s -= 45;
     if (hevc || tenBit) s -= 4; // H.264 decodifica em qualquer aparelho
     if (Uri.parse(url).queryParameters.containsKey('id') && url.contains('hubcloud')) s -= 15;
+
+    if (foreignDub) s -= 150; // "Russian dub" não serve nem para legendado nem para dublado
+    if (foreignHardsub) s -= 60; // legenda árabe gravada na imagem
+    if (originalAudio) s += 5;
+    // Para celular: acima de ~12 Mbps engasga em 4G; abaixo de 1 Mbps a imagem sofre.
+    if (mbps case final r?) {
+      if (r > 20) {
+        s -= 30;
+      } else if (r > 12) {
+        s -= 12;
+      } else if (r < 1) {
+        s -= 8;
+      }
+    }
+    if (isDash) s -= 10; // nem todo aparelho/decodificador lida bem com DASH
 
     switch (mode) {
       case AudioMode.dublado:

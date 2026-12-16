@@ -40,6 +40,7 @@ Map<String, dynamic> dubbedStream(String url, String title) => {
 };
 
 void main() {
+  penguplayTests();
   group('leitura das fontes', () {
     test('ignora avisos, doações e links externos; lê qualidade, tamanho e áudio', () {
       final list = hdhubStreams();
@@ -287,5 +288,109 @@ void main() {
       expect(reloaded.mode, AudioMode.dublado);
       expect(reloaded.lastEpisode('tt1'), 'tt1:1:2');
     });
+  });
+}
+
+List<StreamSource> penguStreams() {
+  final json = jsonDecode(fixture('penguplay_streams.json')) as Map<String, dynamic>;
+  return (json['streams'] as List)
+      .cast<Map<String, dynamic>>()
+      .map((j) => StreamSource.fromJson(j, addonId: 'penguplay', dubbed: false))
+      .whereType<StreamSource>()
+      .toList();
+}
+
+void penguplayTests() {
+  group('PenguPlay', () {
+    StreamSource find(String text) => penguStreams().firstWhere((s) => s.description.contains(text));
+
+    test('lê dublagens, legendas fixas e "Original Audio"', () {
+      final list = penguStreams();
+      expect(list, hasLength(24)); // 25 itens, 1 é o pedido de doação
+
+      final russianSubs = find('Russian sub audio');
+      expect(russianSubs.hardsubLanguage, 'ru');
+      expect(russianSubs.foreignHardsub, isTrue);
+      expect(russianSubs.audioLabel, 'Original · legenda fixa em russo');
+
+      final french = find('French dub audio');
+      expect(french.dubLanguage, 'fr');
+      expect(french.foreignDub, isTrue);
+      expect(french.audioLabel, 'Dublado em francês');
+
+      final hindi = find('Hindi dub audio');
+      expect(hindi.indianDubOnly, isTrue);
+
+      // "[Hindi]" no título não vale mais que "Original Audio".
+      final original = find('MP4 • Original Audio • ~1.4 Mbps');
+      expect(original.originalAudio, isTrue);
+      expect(original.indianDubOnly, isFalse);
+      expect(original.audioLabel, 'Original');
+      expect(original.suitsSubbed(), isTrue);
+
+      expect(find('Audio: English').audioLanguages, {'en'});
+      expect(find('H.265 • DASH • Original Audio').isAdaptive, isTrue);
+      expect(find('HLS • BluRay • x264 • ~3.5').isAdaptive, isTrue);
+      expect(find('VegaMovies · PixelDrain').isAdaptive, isFalse);
+    });
+
+    test('legendado nunca começa por dublagem estrangeira ou legenda fixa', () {
+      final ranked = rankSources(penguStreams(), AudioMode.legendado);
+      final firstHalf = ranked.take(ranked.length ~/ 2);
+      expect(firstHalf.any((s) => s.foreignDub || s.foreignHardsub || s.indianDubOnly), isFalse);
+      expect(ranked.first.height, 1080);
+      expect(ranked.last.foreignDub || ranked.last.foreignHardsub || ranked.last.indianDubOnly, isTrue);
+    });
+
+    test('português declarado conta como dublado; legenda fixa em português não', () {
+      StreamSource s(String d) => StreamSource.fromJson(
+        {'name': 'X 1080p', 'description': d, 'url': 'https://a.test/x'},
+        addonId: 'p',
+        dubbed: false,
+      )!;
+      expect(s('MP4 • Portuguese dub audio').hasPortugueseAudio, isTrue);
+      expect(s('MP4 • Portuguese dub audio').audioLabel, 'Dublado');
+      expect(s('🎧 Audio: Portuguese, English').audioLabel, 'Dublado e original');
+      expect(s('MP4 • Portuguese sub audio').hasPortugueseAudio, isFalse);
+      expect(s('MP4 • Portuguese sub audio').foreignHardsub, isFalse);
+    });
+  });
+
+  test('não espera o addon lento quando o rápido já trouxe fontes', () async {
+    const fast = Addon(id: 'fast', role: AddonRole.original, manifestUrl: 'https://fast.test/manifest.json');
+    const slow = Addon(id: 'slow', role: AddonRole.original, manifestUrl: 'https://slow.test/manifest.json');
+    final client = MockClient((req) async {
+      if (req.url.path.endsWith('manifest.json')) return http.Response('{}', 404);
+      if (req.url.host == 'slow.test') {
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        return jsonResponse(
+          jsonEncode({
+            'streams': [
+              {'name': 'Slow 1080p', 'url': 'https://s.test/1'},
+            ],
+          }),
+        );
+      }
+      return jsonResponse(
+        jsonEncode({
+          'streams': [
+            {'name': 'Fast 720p', 'url': 'https://f.test/1'},
+          ],
+        }),
+      );
+    });
+    final p = Playback(
+      client: AddonClient(client: client, addons: const [slow, fast]),
+    );
+
+    final sw = Stopwatch()..start();
+    final (first, _) = await p.fetchAll('movie', 'tt1', patience: const Duration(milliseconds: 50));
+    expect(sw.elapsedMilliseconds, lessThan(500));
+    expect(first.map((s) => s.url), ['https://f.test/1']);
+
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    final (later, _) = await p.fetchAll('movie', 'tt1', patience: const Duration(milliseconds: 50));
+    // O lento chegou no cache e entra na ordem dos addons.
+    expect(later.map((s) => s.url), ['https://s.test/1', 'https://f.test/1']);
   });
 }

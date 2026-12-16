@@ -25,19 +25,25 @@ class Addon {
       role: AddonRole.original,
       manifestUrl: 'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9/manifest.json',
     ),
+    // Mais fontes no idioma original (PenguPlay: vários provedores, inclusive HLS).
+    Addon(id: 'penguplay', role: AddonRole.original, manifestUrl: _pengu),
     // Fontes dubladas em português.
     Addon(
       id: 'froststream',
       role: AddonRole.dubbed,
       manifestUrl: 'https://froststream.cc/usr_f61423de104107a1ef57/manifest.json',
     ),
-    // Legendas (OpenSubtitles, o addon de legendas oficial do Stremio).
+    // Legendas: OpenSubtitles (oficial do Stremio) e as do PenguPlay.
     Addon(
       id: 'opensubtitles',
       role: AddonRole.subtitles,
       manifestUrl: 'https://opensubtitles-v3.strem.io/manifest.json',
     ),
+    Addon(id: 'penguplay-subs', role: AddonRole.subtitles, manifestUrl: _pengu),
   ];
+
+  static const _pengu =
+      'https://pengu.uk/zbdBBSwMxEAXg_5JzpbullNqbWtEVLEIpiJcwm4zdabKZ7WSzWMX_Lgotkvb4vuG9w3ypyEkM6qlrbJNqtVAc1Oiokw6N85jpgFtoeSCM2eEPa_64xNEKDecNkiSc70Pn4YCSM1lPwZ3rO8Q-U0MBd3w4qmDUk3JW_M9lMT9lSxFqj9qSoDltQeob3bPDoBZqXYXizktbbavXp_lytVk9Dt2yvN88TPe7faXfdPd868L1VclqpHpq8ZPD7-duWhQyMF4D6xdIntX3Dw/manifest.json';
 }
 
 /// O que o manifesto de um addon diz que ele atende.
@@ -144,7 +150,8 @@ class AddonClient {
     final hit = _cache[url];
     if (cache && hit != null && DateTime.now().difference(hit.$1) < _ttl) return hit.$2;
     final future = () async {
-      final res = await _client.get(Uri.parse(url)).timeout(const Duration(seconds: 25));
+      // Alguns addons demoram (o PenguPlay leva até ~40 s em séries); quem espera é o _fetch.
+      final res = await _client.get(Uri.parse(url)).timeout(const Duration(seconds: 60));
       if (res.statusCode != 200) throw http.ClientException('HTTP ${res.statusCode}', Uri.parse(url));
       return jsonDecode(utf8.decode(res.bodyBytes));
     }();
@@ -176,7 +183,7 @@ class AddonClient {
       sub = res.stream.listen(null, onError: (_) {});
       if (res.statusCode != 200 && res.statusCode != 206) return const LinkCheck.dead();
       final type = (res.headers['content-type'] ?? '').toLowerCase();
-      final hls = s.isHls || type.contains('mpegurl');
+      final hls = s.isAdaptive || type.contains('mpegurl') || type.contains('dash');
       if (type.contains('text/html') || type.contains('application/json') || (type.contains('xml') && !hls)) {
         return const LinkCheck.dead();
       }
