@@ -1,0 +1,74 @@
+name: APK Android
+
+# Compila o APK a cada push e publica em Releases.
+# Link fixo para baixar no celular:
+#   https://github.com/arturseixas/sabuflix/releases/latest/download/sabuflix.apk
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+
+      - name: Dependências
+        run: flutter pub get
+
+      - name: Análise estática
+        run: flutter analyze
+
+      - name: Testes
+        run: flutter test
+
+      - name: Compilar APK
+        run: flutter build apk --release --build-number=${{ github.run_number }}
+
+      - name: Preparar arquivo
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk sabuflix.apk
+          ls -lh sabuflix.apk
+          sha256sum sabuflix.apk | tee sabuflix.apk.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sabuflix-apk-${{ github.run_number }}
+          path: sabuflix.apk
+
+      - name: Publicar release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Sabuflix — build ${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          files: |
+            sabuflix.apk
+            sabuflix.apk.sha256
+          body: |
+            APK do Sabuflix gerado a partir de `${{ github.ref_name }}` (${{ github.sha }}).
+
+            **Instalar:** baixe `sabuflix.apk` no celular Android e abra o arquivo
+            (permita "instalar apps desconhecidos" para o navegador na primeira vez).

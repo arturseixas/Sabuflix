@@ -1,0 +1,7 @@
+{"id":"com.linvo.cinemeta","version":"3.0.13","name":"Cinemeta","resources":["catalog","meta","addon_catalog"],"types":["movie","series"],"idPrefixes":["tt"],
+"catalogs":[
+ {"type":"movie","id":"top","name":"Popular","genres":["Action","Drama","Sci-Fi"],"extra":[{"name":"genre","options":["Action","Drama","Sci-Fi"]},{"name":"search"},{"name":"skip"}]},
+ {"type":"movie","id":"year","name":"New","extra":[{"name":"genre","options":["2026","2025","2024"],"isRequired":true},{"name":"skip"}]},
+ {"type":"movie","id":"imdbRating","name":"Featured","extra":[{"name":"genre","options":["Action","Drama"]},{"name":"skip"}]},
+ {"type":"series","id":"top","name":"Popular","extra":[{"name":"genre","options":["Drama","Crime"]},{"name":"search"},{"name":"skip"}]}
+]}

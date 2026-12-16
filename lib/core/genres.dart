@@ -1,0 +1,32 @@
+/// Tradução dos gêneros do Cinemeta (que vêm em inglês) para PT-BR.
+const Map<String, String> _genresPt = {
+  'Action': 'Ação',
+  'Adventure': 'Aventura',
+  'Animation': 'Animação',
+  'Biography': 'Biografia',
+  'Comedy': 'Comédia',
+  'Crime': 'Crime',
+  'Documentary': 'Documentário',
+  'Drama': 'Drama',
+  'Family': 'Família',
+  'Fantasy': 'Fantasia',
+  'Film-Noir': 'Noir',
+  'Game-Show': 'Game Show',
+  'History': 'História',
+  'Horror': 'Terror',
+  'Music': 'Música',
+  'Musical': 'Musical',
+  'Mystery': 'Mistério',
+  'News': 'Notícias',
+  'Reality-TV': 'Reality',
+  'Romance': 'Romance',
+  'Sci-Fi': 'Ficção Científica',
+  'Short': 'Curta',
+  'Sport': 'Esporte',
+  'Talk-Show': 'Talk Show',
+  'Thriller': 'Suspense',
+  'War': 'Guerra',
+  'Western': 'Faroeste',
+};
+
+String genrePt(String genre) => _genresPt[genre] ?? genre;
