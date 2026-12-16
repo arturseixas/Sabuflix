@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../core/genres.dart';
 import '../core/theme.dart';
 import '../data/cinemeta.dart';
 import '../data/library.dart';
@@ -97,17 +96,8 @@ class _FadingTopBar extends StatelessWidget {
       builder: (context, child) {
         final offset = controller.hasClients ? controller.offset : 0.0;
         final t = (offset / 220).clamp(0.0, 1.0);
-        return DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Sx.canvas.withValues(alpha: 0.55 + 0.4 * t),
-                Sx.canvas.withValues(alpha: 0.9 * t),
-              ],
-            ),
-          ),
+        return ColoredBox(
+          color: Sx.canvas.withValues(alpha: t),
           child: child,
         );
       },
@@ -140,17 +130,11 @@ class _HeroSkeleton extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          Skeleton(width: 190, height: 10, radius: 3),
-          SizedBox(height: 18),
           Skeleton(width: 260, height: 40),
-          SizedBox(height: 18),
-          Skeleton(height: 14, radius: 3),
-          SizedBox(height: 8),
-          Skeleton(width: 240, height: 14, radius: 3),
-          SizedBox(height: 26),
+          SizedBox(height: 24),
           Row(children: [Skeleton(width: 130, height: 46), SizedBox(width: 12), Skeleton(width: 130, height: 46)]),
           SizedBox(height: 30),
-          Skeleton(height: 80, radius: 18),
+          Skeleton(height: 86, radius: 10),
         ],
       ),
     ),
@@ -222,7 +206,7 @@ class _HeroState extends State<_Hero> {
               controller: _page,
               onPageChanged: _onPage,
               itemCount: items.length,
-              itemBuilder: (context, i) => _HeroSlide(meta: items[i], number: i + 1),
+              itemBuilder: (context, i) => _HeroSlide(meta: items[i]),
             ),
           ),
         ),
@@ -242,9 +226,8 @@ class _HeroState extends State<_Hero> {
 }
 
 class _HeroSlide extends StatefulWidget {
-  const _HeroSlide({required this.meta, required this.number});
+  const _HeroSlide({required this.meta});
   final MetaPreview meta;
-  final int number;
 
   @override
   State<_HeroSlide> createState() => _HeroSlideState();
@@ -297,31 +280,12 @@ class _HeroSlideState extends State<_HeroSlide> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Edição Nº ${widget.number.toString().padLeft(3, '0')}  ·  Em alta no Cinemeta'.toUpperCase(),
-                        style: Sx.eyebrow(color: const Color(0xFFBDBDBD), size: 9.5),
-                      ),
-                      const SizedBox(height: 14),
-                      Text(
                         meta.name.toUpperCase(),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: Sx.title(wide ? 54 : (meta.name.length > 16 ? 30 : 38)),
                       ),
-                      const SizedBox(height: 14),
-                      Text(
-                        meta.description ?? '',
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: Sx.prose(size: wide ? 17 : 14.5, color: const Color(0xFFE2E2E2)),
-                      ),
-                      const SizedBox(height: 14),
-                      MetaLine([
-                        d?.director.isNotEmpty == true ? d!.director.first : null,
-                        meta.yearLabel,
-                        d?.runtime,
-                        if (meta.genres.isNotEmpty) genrePt(meta.genres.first),
-                      ], rating: meta.rating),
-                      const SizedBox(height: 22),
+                      const SizedBox(height: 24),
                       _HeroButtons(meta: meta, detail: d),
                     ],
                   );
@@ -375,7 +339,7 @@ class _HeroButtons extends StatelessWidget {
   }
 }
 
-/// Fita de miniaturas sob o destaque (como a barra "#042 · 1979 STALKER").
+/// Miniaturas dos destaques, sob o carrossel.
 class _HeroStrip extends StatelessWidget {
   const _HeroStrip({required this.items, required this.index, required this.controller, required this.onTap});
   final List<MetaPreview> items;
@@ -385,78 +349,67 @@ class _HeroStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      child: Glass(
-        radius: 20,
-        padding: const EdgeInsets.all(7),
-        child: SizedBox(
-          height: 86,
-          child: ListView.separated(
-            controller: controller,
-            scrollDirection: Axis.horizontal,
-            itemCount: items.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 8),
-            itemBuilder: (context, i) {
-              final m = items[i];
-              final selected = i == index;
-              final r = BorderRadius.circular(13);
-              return GestureDetector(
-                onTap: () => onTap(i),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 250),
-                  width: 162,
-                  decoration: BoxDecoration(
-                    borderRadius: r,
-                    border: Border.all(color: selected ? Sx.textPrimary : Sx.hairline, width: selected ? 1.4 : 1),
-                  ),
-                  child: ClipRRect(
-                    borderRadius: r,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        AnimatedOpacity(
-                          duration: const Duration(milliseconds: 250),
-                          opacity: selected ? 0.75 : 0.4,
-                          child: NetImage(m.backgroundUrl),
-                        ),
-                        const DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [Color(0x00000000), Color(0xD9000000)],
-                            ),
-                          ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(11, 0, 11, 10),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '#${(i + 1).toString().padLeft(3, '0')} · ${m.yearLabel ?? ''}',
-                                style: Sx.ui(size: 9.5, color: const Color(0xFFCFCFCF)),
-                              ),
-                              const SizedBox(height: 3),
-                              Text(
-                                m.name.toUpperCase(),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Sx.eyebrow(color: Sx.textPrimary, size: 10).copyWith(letterSpacing: 1.4),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
+    return SizedBox(
+      height: 86,
+      child: ListView.separated(
+        controller: controller,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        scrollDirection: Axis.horizontal,
+        itemCount: items.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (context, i) {
+          final m = items[i];
+          final selected = i == index;
+          final r = BorderRadius.circular(8);
+          return GestureDetector(
+            onTap: () => onTap(i),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 250),
+              width: 162,
+              decoration: BoxDecoration(
+                borderRadius: r,
+                border: Border.all(color: selected ? Sx.textPrimary : Sx.hairline, width: selected ? 1.4 : 1),
+              ),
+              child: ClipRRect(
+                borderRadius: r,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    AnimatedOpacity(
+                      duration: const Duration(milliseconds: 250),
+                      opacity: selected ? 0.9 : 0.45,
+                      child: NetImage(m.backgroundUrl),
                     ),
-                  ),
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0x00000000), Color(0xD9000000)],
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(11, 0, 11, 10),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            m.name.toUpperCase(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Sx.ui(size: 12, weight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-              );
-            },
-          ),
-        ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -477,12 +430,12 @@ class _Sections extends StatelessWidget {
     final movieGenres = m.catalog('movie', 'top')?.genres.toSet() ?? const <String>{};
 
     const genreRows = [
-      ('Drama', 'O cinema em estado bruto', 'Dramas'),
-      ('Sci-Fi', 'Futuros possíveis', 'Ficção Científica'),
-      ('Crime', 'Noir, máfia e mistério', 'Crime'),
-      ('Horror', 'Para ver de luz apagada', 'Terror'),
-      ('Animation', 'Quadro a quadro', 'Animação'),
-      ('Documentary', 'O real em foco', 'Documentários'),
+      ('Drama', 'Dramas'),
+      ('Sci-Fi', 'Ficção científica'),
+      ('Crime', 'Crime'),
+      ('Horror', 'Terror'),
+      ('Animation', 'Animação'),
+      ('Documentary', 'Documentários'),
     ];
 
     return Column(
@@ -490,7 +443,6 @@ class _Sections extends StatelessWidget {
       children: [
         const _RecentSection(),
         CatalogSection(
-          eyebrow: 'Em alta agora',
           title: 'Populares',
           type: 'movie',
           catalogId: 'top',
@@ -499,7 +451,6 @@ class _Sections extends StatelessWidget {
         ),
         if (hasMovieFeatured)
           CatalogSection(
-            eyebrow: 'Seleção da curadoria',
             title: 'Aclamados',
             type: 'movie',
             catalogId: 'imdbRating',
@@ -507,7 +458,6 @@ class _Sections extends StatelessWidget {
           ),
         if (latestYear != null)
           CatalogSection(
-            eyebrow: 'Recém-chegados · $latestYear',
             title: 'Novidades',
             type: 'movie',
             catalogId: 'year',
@@ -516,16 +466,14 @@ class _Sections extends StatelessWidget {
           ),
         if (hasSeriesTop)
           CatalogSection(
-            eyebrow: 'Temporadas para maratonar',
             title: 'Séries',
             type: 'series',
             catalogId: 'top',
             onMore: () => Shell.openExplore(const ExploreQuery(type: 'series')),
           ),
-        for (final (genre, eyebrow, title) in genreRows)
+        for (final (genre, title) in genreRows)
           if (movieGenres.isEmpty || movieGenres.contains(genre))
             CatalogSection(
-              eyebrow: eyebrow,
               title: title,
               type: 'movie',
               catalogId: 'top',
@@ -547,14 +495,13 @@ class _RecentSection extends StatelessWidget {
       builder: (context, _) {
         final recent = Library.instance.recent;
         if (recent.isEmpty) return const SizedBox.shrink();
-        final w = MediaQuery.sizeOf(context).width;
         return Padding(
           padding: const EdgeInsets.only(bottom: 34),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const SectionHeader(eyebrow: 'Sessão em andamento', title: 'Vistos recentemente'),
-              PosterRow(items: recent, posterWidth: w >= 600 ? 140 : 118),
+              const SectionHeader(title: 'Continuar explorando'),
+              PosterRow(items: recent, posterWidth: rowPosterWidth(context)),
             ],
           ),
         );

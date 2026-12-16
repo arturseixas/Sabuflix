@@ -12,13 +12,12 @@ abstract final class Sx {
   static const textMuted = Color(0xFF666668);
   static const hairline = Color(0x14FFFFFF); // 8%
   static const strong = Color(0x2EFFFFFF); // 18%
-  static const glass = Color(0x9418181A); // 58%
-  static const glassStrong = Color(0xC7121214); // 78%
+  static const glass = Color(0xA6141416); // 65%
+  static const glassStrong = Color(0xF2101012); // 95%
   static const glassBorder = Color(0x24FFFFFF); // 14%
   static const gold = Color(0xFFE3C16F); // estrela da nota IMDb
 
   static const display = 'Montserrat';
-  static const editorial = 'LibreBaskerville';
 
   /// Título grande em caixa alta e espaçado (assinatura visual do protótipo).
   static TextStyle title(double size, {FontWeight weight = FontWeight.w300, Color color = textPrimary}) => TextStyle(
@@ -39,9 +38,9 @@ abstract final class Sx {
     color: color,
   );
 
-  /// Texto editorial em serifa (sinopses, ensaios).
-  static TextStyle prose({double size = 15, Color color = textPrimary, double height = 1.65, FontStyle? style}) =>
-      TextStyle(fontFamily: editorial, fontSize: size, height: height, color: color, fontStyle: style);
+  /// Texto corrido (sinopses, mensagens).
+  static TextStyle prose({double size = 14.5, Color color = textPrimary, double height = 1.55}) =>
+      TextStyle(fontFamily: display, fontSize: size, height: height, color: color, fontWeight: FontWeight.w400);
 
   static TextStyle ui({
     double size = 13.5,

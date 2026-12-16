@@ -71,13 +71,6 @@ flutter:
           weight: 600
         - asset: assets/fonts/Montserrat-700.ttf
           weight: 700
-    - family: LibreBaskerville
-      fonts:
-        - asset: assets/fonts/LibreBaskerville-400.ttf
-        - asset: assets/fonts/LibreBaskerville-400-Italic.ttf
-          style: italic
-        - asset: assets/fonts/LibreBaskerville-700.ttf
-          weight: 700
 
 flutter_launcher_icons:
   android: true

@@ -177,3 +177,15 @@ class TopBar extends StatelessWidget {
     );
   }
 }
+
+/// Título grande das abas Coleção, Buscar e Minha Lista.
+class PageTitle extends StatelessWidget {
+  const PageTitle(this.title, {super.key});
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.fromLTRB(20, MediaQuery.paddingOf(context).top + 28, 20, 22),
+    child: Text(title.toUpperCase(), style: Sx.title(26)),
+  );
+}

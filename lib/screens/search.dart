@@ -23,15 +23,6 @@ class _SearchScreenState extends State<SearchScreen> {
   String _query = '';
   Future<(List<MetaPreview>, List<MetaPreview>)>? _results;
 
-  static const _suggestions = [
-    'Stalker',
-    'Persona',
-    'In the Mood for Love',
-    'Paris, Texas',
-    'La Haine',
-    'Cidade de Deus',
-  ];
-
   @override
   void initState() {
     super.initState();
@@ -76,13 +67,6 @@ class _SearchScreenState extends State<SearchScreen> {
     return (res[0], res[1]);
   }
 
-  void _useSuggestion(String s) {
-    _controller.text = s;
-    _controller.selection = TextSelection.collapsed(offset: s.length);
-    _focus.unfocus();
-    _search(s);
-  }
-
   @override
   Widget build(BuildContext context) {
     final bottom = MediaQuery.paddingOf(context).bottom;
@@ -92,20 +76,11 @@ class _SearchScreenState extends State<SearchScreen> {
       child: CustomScrollView(
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         slivers: [
-          const SliverToBoxAdapter(child: TopBar()),
+          const SliverToBoxAdapter(child: PageTitle('Buscar')),
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Filmes e séries'.toUpperCase(), style: Sx.eyebrow(color: Sx.textMuted, size: 9.5)),
-                  const SizedBox(height: 8),
-                  Text('BUSCAR', style: Sx.title(30)),
-                  const SizedBox(height: 18),
-                  _SearchField(controller: _controller, focus: _focus, onChanged: _onChanged, onSubmitted: _search),
-                ],
-              ),
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+              child: _SearchField(controller: _controller, focus: _focus, onChanged: _onChanged, onSubmitted: _search),
             ),
           ),
           ..._body(context),
@@ -116,29 +91,7 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   List<Widget> _body(BuildContext context) {
-    if (_results == null) {
-      return [
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Sugestões da curadoria'.toUpperCase(), style: Sx.eyebrow(size: 9.5)),
-                const SizedBox(height: 14),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final s in _suggestions) SxChip(label: s, selected: false, onTap: () => _useSuggestion(s)),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ];
-    }
+    if (_results == null) return const [];
     return [
       FutureBuilder<(List<MetaPreview>, List<MetaPreview>)>(
         future: _results,
@@ -164,7 +117,7 @@ class _SearchScreenState extends State<SearchScreen> {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(20, 30, 20, 0),
                 child: Text(
-                  'Nada encontrado para “$_query”.\nTente o título original.',
+                  'Nada encontrado.',
                   textAlign: TextAlign.center,
                   style: Sx.prose(color: Sx.textSecondary),
                 ),
@@ -183,9 +136,7 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   List<Widget> _group(BuildContext context, String title, List<MetaPreview> items) => [
-    SliverToBoxAdapter(
-      child: SectionHeader(eyebrow: '${items.length} resultados', title: title),
-    ),
+    SliverToBoxAdapter(child: SectionHeader(title: title)),
     SliverPadding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 30), sliver: posterGrid(context, items)),
   ];
 }

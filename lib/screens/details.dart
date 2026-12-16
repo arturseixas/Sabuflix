@@ -9,7 +9,6 @@ import '../data/models.dart';
 import '../widgets/actions.dart';
 import '../widgets/common.dart';
 import '../widgets/posters.dart';
-import 'shell.dart';
 
 class DetailsScreen extends StatefulWidget {
   const DetailsScreen({super.key, required this.preview});
@@ -77,8 +76,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
                       if (detail.preview.genres.isNotEmpty)
                         SliverToBoxAdapter(
                           child: CatalogSection(
-                            eyebrow: 'Na mesma sintonia',
-                            title: 'Mais de ${genrePt(detail.preview.genres.first)}',
+                            title: 'Semelhantes',
                             type: meta.type,
                             catalogId: 'top',
                             genre: detail.preview.genres.first,
@@ -131,10 +129,10 @@ class _TopActions extends StatelessWidget {
                 child: Opacity(
                   opacity: t,
                   child: Text(
-                    meta.name.toUpperCase(),
+                    meta.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: Sx.eyebrow(color: Sx.textPrimary, size: 11),
+                    style: Sx.ui(size: 14, weight: FontWeight.w600),
                   ),
                 ),
               ),
@@ -193,7 +191,7 @@ class _Top extends StatelessWidget {
           ),
         ),
         Padding(
-          padding: EdgeInsets.fromLTRB(20, height - 80, 20, 0),
+          padding: EdgeInsets.fromLTRB(20, height - 100, 20, 0),
           child: Center(
             child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 860), child: child),
           ),
@@ -214,72 +212,23 @@ class _Header extends StatelessWidget {
     final d = detail;
     final wide = MediaQuery.sizeOf(context).width >= 700;
     final trailer = d?.trailers.isNotEmpty == true ? d!.trailers.first : null;
-    final seasons = d?.seasons.where((s) => s > 0).length ?? 0;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Container(
-              width: wide ? 150 : 104,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(6),
-                boxShadow: const [BoxShadow(color: Color(0xCC000000), blurRadius: 30, offset: Offset(0, 14))],
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: AspectRatio(
-                  aspectRatio: 2 / 3,
-                  child: NetImage(meta.posterUrl, fallbackText: meta.name),
-                ),
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    [
-                      meta.isSeries ? 'Série' : 'Filme',
-                      if (seasons > 0) '$seasons ${seasons == 1 ? 'temporada' : 'temporadas'}',
-                    ].join('  ·  ').toUpperCase(),
-                    style: Sx.eyebrow(color: const Color(0xFFBDBDBD), size: 9.5),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    meta.name.toUpperCase(),
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: Sx.title(wide ? 40 : (meta.name.length > 18 ? 21 : 26)),
-                  ),
-                ],
-              ),
-            ),
-          ],
+        Text(
+          meta.name.toUpperCase(),
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          style: Sx.title(wide ? 44 : (meta.name.length > 18 ? 24 : 30)),
         ),
-        const SizedBox(height: 20),
-        MetaLine([meta.yearLabel, d?.runtime, d?.country?.split(',').first.trim()], rating: meta.rating, size: 13),
-        if (meta.genres.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final g in meta.genres.take(4))
-                _GenreTag(
-                  label: genrePt(g),
-                  onTap: () {
-                    Navigator.of(context).popUntil((r) => r.isFirst);
-                    Shell.openExplore(ExploreQuery(type: meta.type, genre: g));
-                  },
-                ),
-            ],
-          ),
-        ],
-        const SizedBox(height: 24),
+        const SizedBox(height: 14),
+        MetaLine(
+          [meta.yearLabel, d?.runtime, if (meta.genres.isNotEmpty) genrePt(meta.genres.first)],
+          rating: meta.rating,
+          size: 13,
+        ),
+        const SizedBox(height: 22),
         Row(
           children: [
             Expanded(
@@ -296,7 +245,7 @@ class _Header extends StatelessWidget {
               builder: (context, _) {
                 final inList = Library.instance.contains(meta);
                 return SxButton(
-                  label: inList ? 'Na lista' : 'Lista',
+                  label: '',
                   icon: inList ? Icons.check_rounded : Icons.add_rounded,
                   kind: SxButtonKind.outline,
                   onTap: () => toggleMyList(context, meta),
@@ -305,14 +254,12 @@ class _Header extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 26),
         if (meta.description != null) ...[
-          Text('SINOPSE', style: Sx.eyebrow(color: Sx.textMuted, size: 9.5)),
-          const SizedBox(height: 10),
-          Text(meta.description!, style: Sx.prose(size: 15.5, color: const Color(0xFFE6E6E6))),
+          const SizedBox(height: 24),
+          Text(meta.description!, style: Sx.prose(color: const Color(0xFFCFCFCF))),
         ],
         if (loading) ...[
-          const SizedBox(height: 26),
+          const SizedBox(height: 24),
           const Skeleton(height: 12, radius: 3),
           const SizedBox(height: 10),
           const Skeleton(width: 220, height: 12, radius: 3),
@@ -320,29 +267,6 @@ class _Header extends StatelessWidget {
       ],
     );
   }
-}
-
-class _GenreTag extends StatelessWidget {
-  const _GenreTag({required this.label, required this.onTap});
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => InkWell(
-    onTap: onTap,
-    borderRadius: BorderRadius.circular(4),
-    child: Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: Sx.strong),
-      ),
-      child: Text(
-        label.toUpperCase(),
-        style: Sx.eyebrow(color: Sx.textSecondary, size: 9).copyWith(letterSpacing: 1.4),
-      ),
-    ),
-  );
 }
 
 class _Body extends StatelessWidget {
@@ -354,10 +278,7 @@ class _Body extends StatelessWidget {
     final d = detail;
     final credits = <(String, String)>[
       if (d.director.isNotEmpty) ('Direção', d.director.take(3).join(', ')),
-      if (d.writer.isNotEmpty) ('Roteiro', d.writer.take(3).join(', ')),
-      if (d.cast.isNotEmpty) ('Elenco', d.cast.take(6).join(', ')),
-      if (d.country != null) ('País', d.country!),
-      if (d.awards != null) ('Prêmios', d.awards!),
+      if (d.cast.isNotEmpty) ('Elenco', d.cast.take(4).join(', ')),
     ];
 
     return Padding(
@@ -373,7 +294,7 @@ class _Body extends StatelessWidget {
           if (d.episodes.isNotEmpty) ...[const SizedBox(height: 36), _Episodes(detail: d)],
           if (d.trailers.length > 1) ...[
             const SizedBox(height: 36),
-            const SectionHeader(eyebrow: 'Edição & extras', title: 'Trailers'),
+            const SectionHeader(title: 'Trailers'),
             _TrailerRow(trailers: d.trailers),
           ],
           const SizedBox(height: 36),
@@ -389,42 +310,28 @@ class _Credits extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Sx.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Sx.hairline),
-      ),
-      padding: const EdgeInsets.fromLTRB(18, 6, 18, 6),
-      child: Column(
-        children: [
-          for (var i = 0; i < credits.length; i++)
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 13),
-              decoration: BoxDecoration(
-                border: i == credits.length - 1 ? null : const Border(bottom: BorderSide(color: Sx.hairline)),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (label, value) in credits)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text.rich(
+              TextSpan(
                 children: [
-                  SizedBox(
-                    width: 84,
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(credits[i].$1.toUpperCase(), style: Sx.eyebrow(color: Sx.textMuted, size: 9)),
-                    ),
+                  TextSpan(
+                    text: '$label  ',
+                    style: Sx.ui(size: 13, color: Sx.textMuted, weight: FontWeight.w400),
                   ),
-                  Expanded(
-                    child: Text(
-                      credits[i].$2,
-                      style: Sx.ui(size: 13.5, weight: FontWeight.w400, color: const Color(0xFFDADADA)),
-                    ),
+                  TextSpan(
+                    text: value,
+                    style: Sx.ui(size: 13, color: Sx.textSecondary, weight: FontWeight.w400),
                   ),
                 ],
               ),
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 }
@@ -449,7 +356,7 @@ class _EpisodesState extends State<_Episodes> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SectionHeader(eyebrow: '${eps.length} episódios', title: 'Episódios'),
+        const SectionHeader(title: 'Episódios'),
         SizedBox(
           height: 38,
           child: ListView.separated(
@@ -571,7 +478,7 @@ class _TrailerRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    height: 150,
+    height: 113,
     child: ListView.separated(
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -601,13 +508,6 @@ class _TrailerRow extends StatelessWidget {
                     ],
                   ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                t.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Sx.ui(size: 12, color: Sx.textSecondary),
               ),
             ],
           ),

@@ -125,43 +125,32 @@ class _ExploreScreenState extends State<ExploreScreen> {
       child: CustomScrollView(
         controller: _scroll,
         slivers: [
-          const SliverToBoxAdapter(child: TopBar()),
+          const SliverToBoxAdapter(child: PageTitle('Coleção')),
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              padding: const EdgeInsets.fromLTRB(20, 0, 12, 14),
+              child: Row(
                 children: [
-                  Text('Catálogo completo · Cinemeta'.toUpperCase(), style: Sx.eyebrow(color: Sx.textMuted, size: 9.5)),
-                  const SizedBox(height: 8),
-                  Text('A COLEÇÃO', style: Sx.title(30)),
-                  const SizedBox(height: 18),
                   _Segmented(
                     value: _q.type,
                     options: const [('movie', 'Filmes'), ('series', 'Séries')],
                     onChanged: (t) => _apply(ExploreQuery(type: t, catalogId: _q.catalogId)),
                   ),
+                  const Spacer(),
+                  _SortButton(
+                    catalogs: catalogs,
+                    current: _q.catalogId,
+                    onChanged: (id) =>
+                        _apply(ExploreQuery(type: _q.type, catalogId: id, genre: id == 'year' ? null : _q.genre)),
+                  ),
                 ],
               ),
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: _ChipRow(
-              children: [
-                for (final c in catalogs)
-                  SxChip(
-                    label: c.label,
-                    selected: c.id == _q.catalogId,
-                    onTap: () =>
-                        _apply(ExploreQuery(type: _q.type, catalogId: c.id, genre: c.id == 'year' ? null : _q.genre)),
-                  ),
-              ],
             ),
           ),
           if (genres.isNotEmpty)
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.only(top: 10),
+                padding: EdgeInsets.zero,
                 child: _ChipRow(
                   children: [
                     if (!(catalog?.genreRequired ?? false))
@@ -180,7 +169,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
                 ),
               ),
             ),
-          const SliverToBoxAdapter(child: SizedBox(height: 22)),
+          const SliverToBoxAdapter(child: SizedBox(height: 18)),
           SliverPadding(padding: const EdgeInsets.symmetric(horizontal: 20), sliver: posterGrid(context, _items)),
           SliverToBoxAdapter(
             child: Padding(
@@ -198,7 +187,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
                   ? Padding(
                       padding: const EdgeInsets.all(40),
                       child: Text(
-                        'Nenhum título neste recorte.',
+                        'Nenhum título aqui.',
                         textAlign: TextAlign.center,
                         style: Sx.prose(color: Sx.textSecondary),
                       ),
@@ -264,6 +253,52 @@ class _Segmented extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// Ordenação do catálogo (Populares, Aclamados, Por ano) num menu discreto.
+class _SortButton extends StatelessWidget {
+  const _SortButton({required this.catalogs, required this.current, required this.onChanged});
+  final List<CatalogDef> catalogs;
+  final String current;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = catalogs.where((c) => c.id == current).map((c) => c.label).firstOrNull ?? 'Populares';
+    return PopupMenuButton<String>(
+      initialValue: current,
+      onSelected: onChanged,
+      color: Sx.elevated,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: Sx.hairline),
+      ),
+      itemBuilder: (_) => [
+        for (final c in catalogs)
+          PopupMenuItem(
+            value: c.id,
+            child: Text(
+              c.label,
+              style: Sx.ui(
+                size: 14,
+                color: c.id == current ? Sx.textPrimary : Sx.textSecondary,
+                weight: c.id == current ? FontWeight.w600 : FontWeight.w500,
+              ),
+            ),
+          ),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(label, style: Sx.ui(size: 13, color: Sx.textSecondary)),
+            const Icon(Icons.expand_more_rounded, size: 20, color: Sx.textSecondary),
+          ],
+        ),
       ),
     );
   }

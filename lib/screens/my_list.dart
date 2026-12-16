@@ -16,77 +16,32 @@ class MyListScreen extends StatelessWidget {
       listenable: Library.instance,
       builder: (context, _) {
         final list = Library.instance.myList;
-        final recent = Library.instance.recent;
         return CustomScrollView(
           slivers: [
-            const SliverToBoxAdapter(child: TopBar()),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      (list.isEmpty
-                              ? 'Sua prateleira pessoal'
-                              : '${list.length} ${list.length == 1 ? 'título guardado' : 'títulos guardados'}')
-                          .toUpperCase(),
-                      style: Sx.eyebrow(color: Sx.textMuted, size: 9.5),
-                    ),
-                    const SizedBox(height: 8),
-                    Text('MINHA LISTA', style: Sx.title(30)),
-                  ],
-                ),
-              ),
-            ),
+            const SliverToBoxAdapter(child: PageTitle('Minha lista')),
             if (list.isEmpty)
-              SliverToBoxAdapter(
+              SliverFillRemaining(
+                hasScrollBody: false,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
+                  padding: EdgeInsets.fromLTRB(40, 0, 40, bottom + 140),
                   child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Icon(Icons.bookmark_border_rounded, color: Sx.textMuted, size: 36),
-                      const SizedBox(height: 16),
                       Text(
-                        'Guarde aqui os filmes e séries que você quer ver. Toque em “Minha lista” em qualquer título.',
+                        'Nada guardado ainda.',
                         textAlign: TextAlign.center,
-                        style: Sx.prose(color: Sx.textSecondary, size: 14.5),
+                        style: Sx.prose(color: Sx.textSecondary),
                       ),
-                      const SizedBox(height: 22),
-                      SxButton(
-                        label: 'Explorar a coleção',
-                        kind: SxButtonKind.outline,
-                        icon: Icons.grid_view_rounded,
-                        onTap: () => Shell.tab.value = 1,
-                      ),
+                      const SizedBox(height: 20),
+                      SxButton(label: 'Explorar', kind: SxButtonKind.outline, onTap: () => Shell.tab.value = 1),
                     ],
                   ),
                 ),
               )
-            else
+            else ...[
               SliverPadding(padding: const EdgeInsets.symmetric(horizontal: 20), sliver: posterGrid(context, list)),
-            if (recent.isNotEmpty) ...[
-              const SliverToBoxAdapter(child: SizedBox(height: 36)),
-              SliverToBoxAdapter(
-                child: Row(
-                  children: [
-                    const Expanded(
-                      child: SectionHeader(eyebrow: 'Histórico', title: 'Recentes'),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.only(right: 12, bottom: 14),
-                      child: TextButton(
-                        onPressed: Library.instance.clearRecent,
-                        style: TextButton.styleFrom(foregroundColor: Sx.textSecondary),
-                        child: Text('LIMPAR', style: Sx.eyebrow(size: 9.5)),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              SliverToBoxAdapter(child: PosterRow(items: recent, posterWidth: 110)),
+              SliverToBoxAdapter(child: SizedBox(height: bottom + 110)),
             ],
-            SliverToBoxAdapter(child: SizedBox(height: bottom + 110)),
           ],
         );
       },

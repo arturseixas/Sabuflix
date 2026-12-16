@@ -8,22 +8,22 @@ https://github.com/arturseixas/sabuflix/releases/latest/download/sabuflix.apk
 
 ## O que tem
 
-- **Início** — destaque rotativo dos filmes em alta, fileiras de Populares, Aclamados,
-  Novidades do ano, Séries e gêneros (Drama, Ficção Científica, Crime, Terror, Animação, Documentários).
-- **Coleção** — catálogo completo com filtros Filmes/Séries, Populares/Por ano/Aclamados e gênero, com rolagem infinita.
+- **Início** — destaque rotativo dos filmes em alta e fileiras de Populares, Aclamados,
+  Novidades do ano, Séries e gêneros.
+- **Coleção** — catálogo completo com Filmes/Séries, ordenação (Populares, Aclamados, Por ano) e gênero.
 - **Buscar** — busca de filmes e séries no Cinemeta.
-- **Detalhes** — sinopse, ficha técnica, nota IMDb, temporadas e episódios, trailers e "Mais do mesmo gênero".
-- **Minha Lista** e histórico de vistos recentemente, salvos no aparelho.
+- **Detalhes** — sinopse, direção e elenco, nota IMDb, temporadas e episódios, trailers e semelhantes.
+- **Minha Lista** e "Continuar explorando", salvos no aparelho.
 - "Assistir" abre o trailer no app do YouTube. O Cinemeta fornece só metadados, não os filmes.
 
 ## Estrutura
 
 ```
 lib/
-  core/      tema (cores e tipografia do protótipo), tradução de gêneros
+  core/      tema (cores e tipografia), tradução de gêneros
   data/      cliente Cinemeta, modelos, Minha Lista
   screens/   Início, Coleção, Buscar, Minha Lista, Detalhes, navegação
-  widgets/   componentes (vidro, botões, capas, fileiras)
+  widgets/   componentes (botões, capas, fileiras)
 test/        testes do cliente Cinemeta com respostas simuladas
 ```
 

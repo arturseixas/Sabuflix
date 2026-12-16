@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../core/theme.dart';
 import '../data/cinemeta.dart';
 import '../data/models.dart';
 import '../screens/details.dart';
@@ -13,56 +12,38 @@ void openDetails(BuildContext context, MetaPreview meta) {
   ).push(MaterialPageRoute<void>(builder: (_) => DetailsScreen(preview: meta)));
 }
 
-/// Capa 2:3 com título e ano embaixo.
+/// Capa 2:3. O próprio pôster já traz o título, então não há texto embaixo.
 class PosterCard extends StatelessWidget {
-  const PosterCard({super.key, required this.meta, this.width, this.showText = true});
+  const PosterCard({super.key, required this.meta, this.width});
   final MetaPreview meta;
   final double? width;
-  final bool showText;
 
   @override
   Widget build(BuildContext context) {
     final r = BorderRadius.circular(6);
-    final card = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        AspectRatio(
-          aspectRatio: 2 / 3,
-          child: DecoratedBox(
-            position: DecorationPosition.foreground,
-            decoration: BoxDecoration(
-              borderRadius: r,
-              border: Border.all(color: Sx.hairline),
-            ),
-            child: ClipRRect(
-              borderRadius: r,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  NetImage(meta.posterUrl, fallbackText: meta.name),
-                  Material(
-                    type: MaterialType.transparency,
-                    child: InkWell(onTap: () => openDetails(context, meta)),
-                  ),
-                ],
-              ),
+    return SizedBox(
+      width: width,
+      child: AspectRatio(
+        aspectRatio: 2 / 3,
+        child: Semantics(
+          button: true,
+          label: meta.name,
+          child: ClipRRect(
+            borderRadius: r,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                NetImage(meta.posterUrl, fallbackText: meta.name),
+                Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(onTap: () => openDetails(context, meta)),
+                ),
+              ],
             ),
           ),
         ),
-        if (showText) ...[
-          const SizedBox(height: 9),
-          Text(
-            meta.name.toUpperCase(),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Sx.eyebrow(color: Sx.textPrimary, size: 10).copyWith(letterSpacing: 1.3),
-          ),
-          const SizedBox(height: 3),
-          MetaLine([meta.yearLabel], rating: meta.rating, size: 11, color: Sx.textMuted, compact: true),
-        ],
-      ],
+      ),
     );
-    return width == null ? card : SizedBox(width: width, child: card);
   }
 }
 
@@ -74,12 +55,12 @@ class PosterRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    height: posterWidth * 1.5 + 44,
+    height: posterWidth * 1.5,
     child: ListView.separated(
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.symmetric(horizontal: 20),
       itemCount: items.length,
-      separatorBuilder: (_, _) => const SizedBox(width: 12),
+      separatorBuilder: (_, _) => const SizedBox(width: 10),
       itemBuilder: (_, i) => PosterCard(meta: items[i], width: posterWidth),
     ),
   );
@@ -91,30 +72,27 @@ class PosterRowSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    height: posterWidth * 1.5 + 44,
+    height: posterWidth * 1.5,
     child: ListView.separated(
       scrollDirection: Axis.horizontal,
       physics: const NeverScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(horizontal: 20),
       itemCount: 6,
-      separatorBuilder: (_, _) => const SizedBox(width: 12),
-      itemBuilder: (_, _) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Skeleton(width: posterWidth, height: posterWidth * 1.5),
-          const SizedBox(height: 10),
-          Skeleton(width: posterWidth * 0.7, height: 9, radius: 3),
-        ],
-      ),
+      separatorBuilder: (_, _) => const SizedBox(width: 10),
+      itemBuilder: (_, _) => Skeleton(width: posterWidth, height: posterWidth * 1.5),
     ),
   );
 }
 
-/// Uma seção da home ligada a um catálogo do Cinemeta.
+double rowPosterWidth(BuildContext context) {
+  final w = MediaQuery.sizeOf(context).width;
+  return w >= 900 ? 160.0 : (w >= 600 ? 140.0 : 112.0);
+}
+
+/// Uma seção ligada a um catálogo do Cinemeta: título + fileira de capas.
 class CatalogSection extends StatefulWidget {
   const CatalogSection({
     super.key,
-    required this.eyebrow,
     required this.title,
     required this.type,
     required this.catalogId,
@@ -123,7 +101,6 @@ class CatalogSection extends StatefulWidget {
     this.exclude = const {},
   });
 
-  final String eyebrow;
   final String title;
   final String type;
   final String catalogId;
@@ -142,37 +119,36 @@ class _CatalogSectionState extends State<CatalogSection> {
 
   @override
   Widget build(BuildContext context) {
-    final w = MediaQuery.sizeOf(context).width;
-    final posterWidth = w >= 900 ? 160.0 : (w >= 600 ? 140.0 : 118.0);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 34),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SectionHeader(eyebrow: widget.eyebrow, title: widget.title, onMore: widget.onMore),
-          FutureBuilder<List<MetaPreview>>(
-            future: _future,
-            builder: (context, snap) {
-              if (snap.hasError) {
-                return ErrorNote(
-                  compact: true,
-                  message: snap.error.toString(),
-                  onRetry: () => setState(() => _future = _load()),
-                );
-              }
-              if (!snap.hasData) return PosterRowSkeleton(posterWidth: posterWidth);
-              final items = snap.data!.where((m) => !widget.exclude.contains(m.id)).take(24).toList();
-              if (items.isEmpty) {
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: Text('Nada por aqui ainda.', style: Sx.prose(size: 14, color: Sx.textMuted)),
-                );
-              }
-              return PosterRow(items: items, posterWidth: posterWidth);
-            },
+    final posterWidth = rowPosterWidth(context);
+    return FutureBuilder<List<MetaPreview>>(
+      future: _future,
+      builder: (context, snap) {
+        final Widget row;
+        if (snap.hasError) {
+          row = ErrorNote(
+            compact: true,
+            message: snap.error.toString(),
+            onRetry: () => setState(() => _future = _load()),
+          );
+        } else if (!snap.hasData) {
+          row = PosterRowSkeleton(posterWidth: posterWidth);
+        } else {
+          final items = snap.data!.where((m) => !widget.exclude.contains(m.id)).take(24).toList();
+          // Fileira vazia não aparece.
+          if (items.isEmpty) return const SizedBox.shrink();
+          row = PosterRow(items: items, posterWidth: posterWidth);
+        }
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 32),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SectionHeader(title: widget.title, onMore: widget.onMore),
+              row,
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -184,9 +160,9 @@ SliverGrid posterGrid(BuildContext context, List<MetaPreview> items) {
   return SliverGrid(
     gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
       crossAxisCount: cols,
-      crossAxisSpacing: 12,
-      mainAxisSpacing: 18,
-      childAspectRatio: 0.52,
+      crossAxisSpacing: 10,
+      mainAxisSpacing: 10,
+      childAspectRatio: 2 / 3,
     ),
     delegate: SliverChildBuilderDelegate((_, i) => PosterCard(meta: items[i]), childCount: items.length),
   );

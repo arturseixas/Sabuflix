@@ -1,5 +1,3 @@
-import 'dart:ui' as ui;
-
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -66,43 +64,27 @@ class Wordmark extends StatelessWidget {
   );
 }
 
-/// Superfície de vidro fosco usada na navegação e nos botões flutuantes.
+/// Superfície escura translúcida usada na navegação e nos botões flutuantes.
 class Glass extends StatelessWidget {
-  const Glass({
-    super.key,
-    required this.child,
-    this.radius = 999,
-    this.padding = EdgeInsets.zero,
-    this.strong = false,
-    this.blur = 22,
-  });
+  const Glass({super.key, required this.child, this.radius = 999, this.padding = EdgeInsets.zero, this.strong = false});
 
   final Widget child;
   final double radius;
   final EdgeInsetsGeometry padding;
   final bool strong;
-  final double blur;
 
   @override
   Widget build(BuildContext context) {
     final r = BorderRadius.circular(radius);
     return ClipRRect(
       borderRadius: r,
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: strong ? Sx.glassStrong : Sx.glass,
-            borderRadius: r,
-            border: Border.all(color: Sx.glassBorder),
-            gradient: const LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color(0x0FFFFFFF), Color(0x00FFFFFF)],
-            ),
-          ),
-          child: Padding(padding: padding, child: child),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: strong ? Sx.glassStrong : Sx.glass,
+          borderRadius: r,
+          border: Border.all(color: Sx.glassBorder),
         ),
+        child: Padding(padding: padding, child: child),
       ),
     );
   }
@@ -309,37 +291,30 @@ class _SkeletonState extends State<Skeleton> with SingleTickerProviderStateMixin
   );
 }
 
-/// Cabeçalho de seção: rótulo pequeno + título grande espaçado.
+/// Cabeçalho de seção: só o título; com [onMore], a linha inteira abre o catálogo completo.
 class SectionHeader extends StatelessWidget {
-  const SectionHeader({super.key, required this.eyebrow, required this.title, this.onMore, this.padding});
-  final String eyebrow;
+  const SectionHeader({super.key, required this.title, this.onMore, this.padding});
   final String title;
   final VoidCallback? onMore;
   final EdgeInsetsGeometry? padding;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: padding ?? const EdgeInsets.fromLTRB(20, 0, 12, 14),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(eyebrow.toUpperCase(), style: Sx.eyebrow(color: Sx.textMuted, size: 9.5)),
-              const SizedBox(height: 6),
-              Text(title.toUpperCase(), style: Sx.title(21), maxLines: 1, overflow: TextOverflow.ellipsis),
-            ],
+  Widget build(BuildContext context) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: onMore,
+    child: Padding(
+      padding: padding ?? const EdgeInsets.fromLTRB(20, 0, 16, 14),
+      child: Row(
+        children: [
+          Flexible(
+            child: Text(title.toUpperCase(), style: Sx.title(17), maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
-        ),
-        if (onMore != null)
-          TextButton(
-            onPressed: onMore,
-            style: TextButton.styleFrom(foregroundColor: Sx.textSecondary),
-            child: Text('VER TUDO  →', style: Sx.eyebrow(size: 9.5)),
-          ),
-      ],
+          if (onMore != null) ...[
+            const SizedBox(width: 6),
+            const Icon(Icons.chevron_right_rounded, size: 20, color: Sx.textSecondary),
+          ],
+        ],
+      ),
     ),
   );
 }
