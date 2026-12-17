@@ -36,11 +36,12 @@ class Addon {
       role: AddonRole.dubbed,
       manifestUrl: 'https://froststream.cc/usr_f61423de104107a1ef57/manifest.json',
     ),
-    // Legendas: OpenSubtitles (oficial do Stremio) e as do PenguPlay.
+    // Legendas: OpenSubtitles PRO (pt-BR, pt-PT e inglês; sem IA; diz o lançamento de
+    // cada legenda) e, de reserva, as do PenguPlay.
     Addon(
-      id: 'opensubtitles',
+      id: 'opensubtitles-pro',
       role: AddonRole.subtitles,
-      manifestUrl: 'https://opensubtitles-v3.strem.io/manifest.json',
+      manifestUrl: 'https://opensubtitlesv3-pro.dexter21767.com/eyJsYW5ncyI6WyJwb3J0dWd1ZXNlLWJyIiwicG9ydHVndWVzZSIsImVuZ2xpc2giXSwic291cmNlIjoiYWxsIiwiYWlUcmFuc2xhdGVkIjpmYWxzZSwiYXV0b0FkanVzdG1lbnQiOnRydWV9/manifest.json',
     ),
     Addon(id: 'penguplay-subs', role: AddonRole.subtitles, manifestUrl: _pengu),
   ];
@@ -102,8 +103,9 @@ class AddonClient {
   static http.Client _fastClient() => IOClient(
     HttpClient()
       ..idleTimeout = const Duration(seconds: 120)
-      ..connectionTimeout = const Duration(seconds: 8)
-      ..maxConnectionsPerHost = 8,
+      // Sem limite de conexões por servidor: atrás de proxy/VPN todas contam como
+      // um só servidor, e conexões ociosas travariam os pedidos seguintes.
+      ..connectionTimeout = const Duration(seconds: 8),
   );
 
   final List<Addon> addons;
@@ -117,6 +119,9 @@ class AddonClient {
 
   /// Links assinados das fontes expiram em poucas horas; a lista vale por pouco tempo.
   static const _ttl = Duration(minutes: 20);
+
+  /// Esperas entre novas tentativas quando o addon responde 502/503/504.
+  List<Duration> retryDelays = const [Duration(milliseconds: 600), Duration(milliseconds: 1500), Duration(seconds: 3)];
 
   /// Lista guardada no aparelho ainda serve para começar (os links são testados antes).
   static const diskTtl = Duration(hours: 6);
@@ -172,7 +177,7 @@ class AddonClient {
   /// Fontes guardadas no aparelho (até [diskTtl]), para começar sem esperar a rede.
   List<StreamSource>? cachedStreams(Addon addon, String type, String id) {
     final hit = disk?.get(_streamUrl(addon, type, id), diskTtl);
-    return hit == null ? null : _parseStreams(hit, addon);
+    return hit == null ? null : _parseStreams(hit, addon).where((s) => s.matchesEpisode(id)).toList();
   }
 
   List<SubtitleSource>? cachedSubtitles(Addon addon, String type, String id) {
@@ -184,7 +189,8 @@ class AddonClient {
   Future<List<StreamSource>> streams(Addon addon, String type, String id) async {
     try {
       if (!_supports(addon, 'stream', type, id)) return const [];
-      return _parseStreams(await _getJson(_streamUrl(addon, type, id), persist: true), addon);
+      final list = _parseStreams(await _getJson(_streamUrl(addon, type, id), persist: true), addon);
+      return list.where((s) => s.matchesEpisode(id)).toList();
     } catch (_) {
       return const [];
     }
@@ -205,7 +211,14 @@ class AddonClient {
     final future = () async {
       // Alguns addons demoram (o PenguPlay leva até ~40 s em séries); quem decide
       // quanto esperar é o leitor de fontes, não este pedido.
-      final res = await _client.get(Uri.parse(url)).timeout(const Duration(seconds: 60));
+      var res = await _client.get(Uri.parse(url)).timeout(const Duration(seconds: 60));
+      // 502/503/504: o addon (ou o servidor por trás dele) ainda está buscando; o
+      // OpenSubtitles PRO faz isso na primeira consulta de cada título. Tenta de novo.
+      for (final wait in retryDelays) {
+        if (res.statusCode < 502 || res.statusCode > 504) break;
+        await Future<void>.delayed(wait);
+        res = await _client.get(Uri.parse(url)).timeout(const Duration(seconds: 60));
+      }
       if (res.statusCode != 200) throw http.ClientException('HTTP ${res.statusCode}', Uri.parse(url));
       final body = utf8.decode(res.bodyBytes);
       final json = jsonDecode(body);

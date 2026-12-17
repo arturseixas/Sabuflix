@@ -20,22 +20,58 @@ String? _str(dynamic v) {
 
 /// Legenda externa (addon de legendas ou a própria fonte).
 class SubtitleSource {
-  const SubtitleSource({required this.url, required this.lang, this.id});
+  const SubtitleSource({
+    required this.url,
+    required this.lang,
+    this.id,
+    this.release,
+    this.trusted = false,
+    this.aiTranslated = false,
+  });
   final String url;
 
-  /// Código como vem do addon: "pob" (português do Brasil), "por", "eng"...
+  /// Idioma normalizado: "pob" (português do Brasil), "por" (de Portugal), "eng"…
   final String lang;
   final String? id;
 
-  bool get isBrazilian => const {'pob', 'pt-br', 'ptbr', 'pt_br', 'pb'}.contains(lang.toLowerCase());
-  bool get isPortuguese => isBrazilian || const {'por', 'pt', 'pt-pt'}.contains(lang.toLowerCase());
+  /// De qual lançamento é a legenda ("Pulp.Fiction.1994.1080p.BluRay.x264-RARBG").
+  final String? release;
+
+  /// Enviada por quem o OpenSubtitles marca como confiável.
+  final bool trusted;
+  final bool aiTranslated;
+
+  bool get isBrazilian => lang == 'pob';
+  bool get isPortuguese => lang == 'pob' || lang == 'por';
+  bool get isEnglish => lang == 'eng';
 
   static SubtitleSource? fromJson(dynamic j) {
     if (j is! Map) return null;
     final url = _str(j['url']);
     if (url == null || !url.startsWith('http')) return null;
-    return SubtitleSource(url: url, lang: _str(j['lang']) ?? 'und', id: _str(j['id']));
+    return SubtitleSource(
+      url: url,
+      lang: normalizeSubtitleLang(_str(j['lang']), _str(j['lang_code'])),
+      id: _str(j['id']),
+      release: _str(j['title']) ?? _str(j['release']),
+      trusted: j['from_trusted'] == true,
+      aiTranslated: j['ai_translated'] == true,
+    );
   }
+}
+
+/// Os addons escrevem o idioma de jeitos diferentes: "pob", "pt-br",
+/// "Portuguese (BR)", "por", "pt-pt", "eng", "en"…
+String normalizeSubtitleLang(String? lang, [String? code]) {
+  final l = (lang ?? '').toLowerCase().trim();
+  final c = (code ?? '').toLowerCase().trim();
+  bool any(Set<String> values) => values.contains(l) || values.contains(c);
+  if (any(const {'pob', 'pt-br', 'ptbr', 'pt_br', 'pb', 'pt-br.'}) || l.contains('(br)') || l.contains('brazil')) {
+    return 'pob';
+  }
+  if (any(const {'por', 'pt', 'pt-pt', 'pt_pt', 'portuguese', 'português'})) return 'por';
+  if (any(const {'eng', 'en', 'english', 'en-us', 'en-gb'})) return 'eng';
+  return l.isEmpty ? (c.isEmpty ? 'und' : c) : l;
 }
 
 /// Uma fonte de vídeo tocável (só links HTTP diretos: nada de torrent ou página externa).
@@ -50,7 +86,8 @@ class StreamSource {
     this.headers = const {},
     this.subtitles = const [],
     this.bingeGroup,
-  }) : _text = '$name\n$description';
+    this.filename,
+  }) : _text = '$name\n$description\n${filename ?? ''}';
 
   final String url;
   final String addonId;
@@ -61,7 +98,13 @@ class StreamSource {
   final Map<String, String> headers;
   final List<SubtitleSource> subtitles;
   final String? bingeGroup;
+
+  /// Nome do arquivo, quando o addon informa (ajuda a achar a legenda do mesmo lançamento).
+  final String? filename;
   final String _text;
+
+  /// Texto com nome, descrição e arquivo da fonte.
+  String get releaseText => _text;
 
   /// Lê um item de `streams` do protocolo. Retorna null para o que o app não toca
   /// (torrents, links externos, vídeos do YouTube, avisos e doações dos addons).
@@ -103,6 +146,7 @@ class StreamSource {
           ? (j['subtitles'] as List).map(SubtitleSource.fromJson).whereType<SubtitleSource>().toList()
           : const [],
       bingeGroup: _str(hints['bingeGroup']),
+      filename: _str(hints['filename'])?.split('|^|').first,
     );
   }
 
@@ -145,6 +189,22 @@ class StreamSource {
     final m = RegExp(r'(\d+(?:[.,]\d+)?)\s*mbps', caseSensitive: false).firstMatch(_text);
     return m == null ? null : double.tryParse(m.group(1)!.replaceAll(',', '.'));
   }();
+
+  static final _episodeRe = RegExp(r'\bS(\d{1,2})[ ._-]?E(\d{1,3})\b', caseSensitive: false);
+
+  /// Temporada e episódio escritos no nome ("S03.E11"), se houver.
+  late final (int, int)? episodeTag = () {
+    final m = _episodeRe.firstMatch(_text);
+    return m == null ? null : (int.parse(m.group(1)!), int.parse(m.group(2)!));
+  }();
+
+  /// Falso se o nome diz que é outro episódio (alguns addons erram o episódio do pacote).
+  bool matchesEpisode(String videoId) {
+    final parts = videoId.split(':');
+    final tag = episodeTag;
+    if (parts.length < 3 || tag == null) return true;
+    return tag == (int.tryParse(parts[1]), int.tryParse(parts[2]));
+  }
 
   /// Streaming em pedaços (HLS/DASH): toca, mas não vira um arquivo para baixar.
   bool get isAdaptive => isHls || isDash;

@@ -4,13 +4,13 @@ import 'dart:io';
 
 import 'package:background_downloader/background_downloader.dart' as bd;
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models.dart';
 import 'playback.dart';
 import 'streams.dart';
+import 'subtitles.dart';
 
 /// Uma versão que dá para baixar, já com o tamanho real conferido no servidor.
 class DownloadOption {
@@ -365,7 +365,7 @@ class Downloads extends ChangeNotifier {
     _save();
     notifyListeners();
     await _enqueue(item);
-    unawaited(_fetchSubtitle(item, meta.type));
+    unawaited(_fetchSubtitle(item, meta.type, s));
     return item;
   }
 
@@ -410,15 +410,17 @@ class Downloads extends ChangeNotifier {
   }
 
   /// Baixa junto a legenda em português (ou inglês), para o modo legendado sem internet.
-  Future<void> _fetchSubtitle(DownloadItem item, String type) async {
+  Future<void> _fetchSubtitle(DownloadItem item, String type, StreamSource source) async {
     try {
       final (_, subs) = await _playback.fetchAll(type, item.videoId);
-      if (subs.isEmpty || _dir == null) return;
-      final res = await http.get(Uri.parse(subs.first.url)).timeout(const Duration(seconds: 30));
-      if (res.statusCode != 200 || res.bodyBytes.length < 20) return;
+      // A do mesmo lançamento do arquivo baixado (sincronia), já limpa.
+      final best = pickSubtitle(subs, source);
+      if (best == null || _dir == null) return;
+      final text = await SubtitleTexts.load(best.url);
+      if (text == null) return;
       await Directory(_dir!).create(recursive: true);
-      final name = '${item.taskId}.${subs.first.lang}.srt';
-      await File('$_dir/$name').writeAsBytes(res.bodyBytes);
+      final name = '${item.taskId}.${best.lang}.vtt';
+      await File('$_dir/$name').writeAsString(text);
       item.subtitleFile = name;
       _save();
     } catch (_) {}

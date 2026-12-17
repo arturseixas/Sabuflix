@@ -70,6 +70,7 @@ Future<(PlaybackPlan, Duration)> timed(SourceRace race) async {
 
 void main() {
   lateVerification();
+  retryTests();
   test('fonte boa decide na hora, sem esperar o addon lento', () async {
     final f = Fake(
       streams: {
@@ -299,5 +300,31 @@ void lateVerification() {
     expect(plan.verified, isEmpty);
     await Future<void>.delayed(const Duration(milliseconds: 700));
     expect(plan.verified, {'https://slowcdn.test/a'});
+  });
+}
+
+void retryTests() {
+  test('addon que responde 502 na primeira vez é consultado de novo', () async {
+    var calls = 0;
+    final client = AddonClient(
+      addons: const [subs],
+      client: MockClient((req) async {
+        if (req.url.path.endsWith('manifest.json')) return http.Response('{}', 404);
+        calls++;
+        if (calls < 3) return http.Response('<html>502 Bad Gateway</html>', 502);
+        return http.Response(
+          jsonEncode({
+            'subtitles': [
+              {'url': 'https://subs.test/pt.vtt', 'lang': 'Portuguese (BR)', 'lang_code': 'pt-br'},
+            ],
+          }),
+          200,
+          headers: _json,
+        );
+      }),
+    )..retryDelays = const [Duration(milliseconds: 10), Duration(milliseconds: 10), Duration(milliseconds: 10)];
+    final list = await client.subtitles(subs, 'movie', 'tt1');
+    expect(calls, 3);
+    expect(list.single.isBrazilian, isTrue);
   });
 }

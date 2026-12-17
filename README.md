@@ -40,7 +40,7 @@ O app fala o protocolo de addons do Stremio, mas esconde as fontes: o usuário s
 | Áudio original | HdHub | `/stream/{type}/{id}.json` |
 | Áudio original | PenguPlay | `/stream/{type}/{id}.json` (+ legendas) |
 | Dublado (pt-BR) | FrostStream | `/stream/{type}/{id}.json` |
-| Legendas | OpenSubtitles v3, PenguPlay | `/subtitles/{type}/{id}.json` |
+| Legendas | OpenSubtitles PRO (pt-BR, pt-PT, inglês; sem IA), PenguPlay de reserva | `/subtitles/{type}/{id}.json` |
 
 As URLs ficam em `lib/data/addons.dart` (`Addon.defaults`).
 

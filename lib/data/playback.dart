@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'addons.dart';
 import 'streams.dart';
+import 'subtitles.dart';
 
 /// Onde o usuário parou num filme ou episódio.
 class WatchProgress {
@@ -39,7 +40,7 @@ class WatchProgress {
 
 /// O que tocar: fontes já na ordem de tentativa e as legendas disponíveis.
 class PlaybackPlan {
-  const PlaybackPlan({
+  PlaybackPlan({
     required this.requested,
     required this.effective,
     required this.sources,
@@ -57,6 +58,9 @@ class PlaybackPlan {
 
   /// Links que responderam ao teste antes de tocar.
   final Set<String> verified;
+
+  /// Avisa o player quando chegam legendas novas depois que o plano saiu.
+  final subtitleUpdates = ValueNotifier<int>(0);
 
   bool get isEmpty => sources.isEmpty;
   bool get dubbedUnavailable => requested == AudioMode.dublado && effective != AudioMode.dublado;
@@ -191,7 +195,7 @@ class Playback extends ChangeNotifier {
   void prefetch(String type, String id, {bool indianTitle = false}) =>
       unawaited(resolve(type, id, indianTitle: indianTitle).catchError((_) => _emptyPlan));
 
-  static const _emptyPlan = PlaybackPlan(
+  static final _emptyPlan = PlaybackPlan(
     requested: AudioMode.legendado,
     effective: AudioMode.legendado,
     sources: [],
@@ -421,6 +425,8 @@ class SourceRace {
       plan.subtitles
         ..clear()
         ..addAll(merged);
+      plan.subtitleUpdates.value++;
+      if (plan.sources.isNotEmpty) SubtitleTexts.prefetch(pickSubtitle(merged, plan.sources.first)?.url);
     }
   }
 
@@ -475,6 +481,8 @@ class SourceRace {
       t.cancel();
     }
     _done.complete(plan);
+    // A legenda certa para a fonte escolhida já começa a baixar.
+    if (sources.isNotEmpty) SubtitleTexts.prefetch(pickSubtitle(_subtitles, sources.first)?.url);
     if (plan.verified.isEmpty) _probeMore();
   }
 
@@ -487,21 +495,13 @@ class SourceRace {
   }
 }
 
-/// Português do Brasil, português, inglês; o resto é descartado.
+/// Português do Brasil, português, inglês; o resto (e o traduzido por IA) é descartado.
 List<SubtitleSource> sortSubtitles(Iterable<SubtitleSource> subs) {
-  int rank(SubtitleSource s) {
-    if (s.isBrazilian) return 0;
-    if (s.isPortuguese) return 1;
-    final l = s.lang.toLowerCase();
-    if (l == 'eng' || l == 'en') return 2;
-    return 9;
-  }
-
   final seen = <String>{};
-  final list = subs.where((s) => rank(s) < 9 && seen.add(s.url)).toList();
+  final list = subs.where((s) => subtitleTier(s) < 9 && !s.aiTranslated && seen.add(s.url)).toList();
   final indexed = list.asMap().entries.toList()
     ..sort((a, b) {
-      final c = rank(a.value).compareTo(rank(b.value));
+      final c = subtitleTier(a.value).compareTo(subtitleTier(b.value));
       return c != 0 ? c : a.key.compareTo(b.key);
     });
   return indexed.map((e) => e.value).toList();

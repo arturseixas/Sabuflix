@@ -10,6 +10,7 @@ import '../data/downloads.dart';
 import '../data/playback.dart';
 import '../data/models.dart';
 import '../data/streams.dart';
+import '../data/subtitles.dart';
 import '../widgets/common.dart';
 import '../widgets/playback_ui.dart';
 
@@ -68,6 +69,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
   int _generation = 0; // invalida timers e eventos de tentativas anteriores
   bool _started = false;
   bool _tracksApplied = false;
+
+  // Legenda: a externa em uso, o idioma dela (0 pt-BR, 1 pt-PT, 2 inglês, 99 nenhuma),
+  // se o usuário escolheu na mão (aí não trocamos sozinhos) e se o modo pede legenda.
+  String? _externalSubUrl;
+  int _subTier = 99;
+  bool _userPickedSub = false;
+  bool _wantsSubs = true;
   String? _fatal;
   String? _notice;
   Duration _lastPosition = Duration.zero;
@@ -137,6 +145,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    _plan?.subtitleUpdates.removeListener(_onNewSubtitles);
     _saveProgress();
     _watchdog?.cancel();
     _stallTimer?.cancel();
@@ -186,7 +195,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       setState(() => _fatal = 'Este título ainda não está disponível.');
       return;
     }
+    _plan?.subtitleUpdates.removeListener(_onNewSubtitles);
     _plan = plan;
+    plan.subtitleUpdates.addListener(_onNewSubtitles);
     if (plan.dubbedUnavailable) _showNotice('Sem versão dublada. Tocando legendado.');
     _open(0, start: resume);
   }
@@ -223,6 +234,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _started = false;
       _tracksApplied = false;
     });
+    _externalSubUrl = null;
+    _subTier = 99;
+    _userPickedSub = false;
+    // A legenda do mesmo lançamento já começa a baixar junto com o vídeo.
+    SubtitleTexts.prefetch(pickSubtitle([...source.subtitles, ...plan.subtitles], source)?.url);
     // Sem resposta em alguns segundos, passa para a próxima fonte sem perguntar.
     final patience = Duration(seconds: plan.verified.contains(source.url) ? 12 : 8);
     _watchdog = Timer(patience, () {
@@ -357,38 +373,62 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final ptAudio =
         chosen != null && _isPt(chosen.language, chosen.title) ||
         (audio.length <= 1 && (source?.fromDubbedAddon ?? false));
-    if (dubbed && ptAudio) {
+    _wantsSubs = !(dubbed && ptAudio);
+    if (!_wantsSubs) {
       _player.setSubtitleTrack(SubtitleTrack.no());
       return;
     }
     _pickSubtitle(t);
   }
 
-  /// Legenda em português: a do arquivo, senão a do addon de legendas; na falta, inglês.
+  /// Legenda em português: a do arquivo (sempre sincronizada), senão a externa do
+  /// mesmo lançamento do vídeo; na falta, inglês.
   void _pickSubtitle(Tracks t) {
     final embedded = t.subtitle.where((s) => _real(s.id) && !s.uri && !s.data).toList();
     bool forced(SubtitleTrack s) => (s.title ?? '').toLowerCase().contains('forced');
 
     final ptEmbedded = embedded.where((s) => _isPt(s.language, s.title) && !forced(s)).firstOrNull;
     if (ptEmbedded != null) {
+      _subTier = 0;
       _player.setSubtitleTrack(ptEmbedded);
       return;
     }
-    final external = sortSubtitles([...?_current?.subtitles, ..._plan!.subtitles]);
-    final pt = external.where((s) => s.isPortuguese).firstOrNull;
-    if (pt != null) {
-      _player.setSubtitleTrack(SubtitleTrack.uri(pt.url, title: 'Português', language: 'pt'));
+    final best = pickSubtitle([...?_current?.subtitles, ..._plan!.subtitles], _current);
+    if (best != null && best.isPortuguese) {
+      _setExternal(best);
       return;
     }
     final enEmbedded = embedded.where((s) => _isEnglish(s.language) && !forced(s)).firstOrNull;
     if (enEmbedded != null) {
+      _subTier = 2;
       _player.setSubtitleTrack(enEmbedded);
       return;
     }
-    final en = external.firstOrNull;
-    if (en != null) {
-      _player.setSubtitleTrack(SubtitleTrack.uri(en.url, title: 'Inglês', language: 'en'));
-    }
+    if (best != null) _setExternal(best);
+  }
+
+  /// Põe a legenda externa já limpa (sem o cabeçalho e propagandas do addon).
+  Future<void> _setExternal(SubtitleSource sub) async {
+    final gen = _generation;
+    _externalSubUrl = sub.url;
+    _subTier = subtitleTier(sub);
+    final text = await SubtitleTexts.load(sub.url);
+    if (!mounted || gen != _generation || _externalSubUrl != sub.url) return;
+    final title = sub.isBrazilian ? 'Português (Brasil)' : languageName(sub.lang);
+    await _player.setSubtitleTrack(
+      text != null
+          ? SubtitleTrack.data(text, title: title, language: sub.lang)
+          : SubtitleTrack.uri(sub.url, title: title, language: sub.lang),
+    );
+    if (mounted) setState(() {});
+  }
+
+  /// Legendas chegaram depois do vídeo começar: se for um idioma melhor que o
+  /// atual (ex.: chegou pt-BR e estava em inglês), troca sozinho.
+  void _onNewSubtitles() {
+    if (!_tracksApplied || _userPickedSub || !_wantsSubs || _plan == null) return;
+    final best = pickSubtitle([...?_current?.subtitles, ..._plan!.subtitles], _current);
+    if (best != null && subtitleTier(best) < _subTier) _setExternal(best);
   }
 
   // ------------------------------------------------------------------ menus
@@ -420,7 +460,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
       backgroundColor: Sx.glassStrong,
       constraints: const BoxConstraints(maxWidth: 720),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
-      builder: (_) => _TracksSheet(player: _player, plan: _plan, source: _current),
+      builder: (_) => _TracksSheet(
+        player: _player,
+        plan: _plan,
+        source: _current,
+        selectedExternal: _externalSubUrl,
+        onUserPick: () {
+          _userPickedSub = true;
+          _externalSubUrl = null;
+        },
+        onExternal: (sub) {
+          _userPickedSub = true;
+          _setExternal(sub);
+        },
+      ),
     );
   }
 
@@ -623,16 +676,38 @@ class _Spinner extends StatelessWidget {
 
 /// Áudio e legendas da fonte atual.
 class _TracksSheet extends StatelessWidget {
-  const _TracksSheet({required this.player, required this.plan, required this.source});
+  const _TracksSheet({
+    required this.player,
+    required this.plan,
+    required this.source,
+    required this.selectedExternal,
+    required this.onUserPick,
+    required this.onExternal,
+  });
   final Player player;
   final PlaybackPlan? plan;
   final StreamSource? source;
+  final String? selectedExternal;
+  final VoidCallback onUserPick;
+  final ValueChanged<SubtitleSource> onExternal;
+
+  /// Até 4 legendas em pt-BR, 2 em pt-PT e 2 em inglês, as do mesmo lançamento primeiro.
+  List<SubtitleSource> _externalChoices() {
+    final all = sortSubtitles([...?source?.subtitles, ...?plan?.subtitles]);
+    final out = <SubtitleSource>[];
+    for (final (lang, n) in const [('pob', 4), ('por', 2), ('eng', 2)]) {
+      final group = all.where((s) => s.lang == lang).toList()
+        ..sort((a, b) => releaseMatch(b, source).compareTo(releaseMatch(a, source)));
+      out.addAll(group.take(n));
+    }
+    return out;
+  }
 
   static bool _real(String id) => id != 'auto' && id != 'no';
 
   @override
   Widget build(BuildContext context) {
-    final external = sortSubtitles([...?source?.subtitles, ...?plan?.subtitles]).take(6).toList();
+    final external = _externalChoices();
     return StreamBuilder<Track>(
       stream: player.stream.track,
       initialData: player.state.track,
@@ -661,20 +736,29 @@ class _TracksSheet extends StatelessWidget {
             _Option(
               label: 'Desligadas',
               selected: current.subtitle.id == 'no' || current.subtitle.id == 'auto',
-              onTap: () => player.setSubtitleTrack(SubtitleTrack.no()),
+              onTap: () {
+                onUserPick();
+                player.setSubtitleTrack(SubtitleTrack.no());
+              },
             ),
             for (final (i, s) in subs.indexed)
               _Option(
                 label: _trackLabel(s.language, s.title, i),
                 selected: current.subtitle.id == s.id,
-                onTap: () => player.setSubtitleTrack(s),
+                onTap: () {
+                  onUserPick();
+                  player.setSubtitleTrack(s);
+                },
               ),
             for (final (i, s) in external.indexed)
               _Option(
-                label: '${s.isBrazilian ? 'Português (Brasil)' : languageName(s.lang)} · ${i + 1}',
-                selected: current.subtitle.id == s.url,
-                onTap: () =>
-                    player.setSubtitleTrack(SubtitleTrack.uri(s.url, title: languageName(s.lang), language: s.lang)),
+                label: [
+                  s.isBrazilian ? 'Português (Brasil)' : languageName(s.lang),
+                  '${external.take(i + 1).where((e) => e.lang == s.lang).length}',
+                  if (releaseMatch(s, source) >= 2) 'mesmo lançamento',
+                ].join(' · '),
+                selected: selectedExternal == s.url && (current.subtitle.data || current.subtitle.uri),
+                onTap: () => onExternal(s),
               ),
           ],
         );
