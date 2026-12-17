@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/theme.dart';
 import '../data/downloads.dart';
 import '../widgets/common.dart';
+import '../widgets/update_ui.dart';
 import 'player.dart';
 import 'shell.dart';
 
@@ -39,6 +40,8 @@ class DownloadsScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 20),
                       SxButton(label: 'Explorar', kind: SxButtonKind.outline, onTap: () => Shell.tab.value = 1),
+                      const SizedBox(height: 40),
+                      const AppVersionFooter(),
                     ],
                   ),
                 ),
@@ -55,6 +58,9 @@ class DownloadsScreen extends StatelessWidget {
                   ),
                 ),
               SliverList.list(children: [for (final i in items) _DownloadTile(item: i)]),
+              const SliverToBoxAdapter(
+                child: Padding(padding: EdgeInsets.only(top: 24), child: AppVersionFooter()),
+              ),
               SliverToBoxAdapter(child: SizedBox(height: bottom + 110)),
             ],
           ],

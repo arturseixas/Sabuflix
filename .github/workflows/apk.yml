@@ -45,7 +45,7 @@ jobs:
 
       - name: Compilar APK
         # Só ARM (todo celular Android); o player (libmpv) deixaria o APK enorme com x86.
-        run: flutter build apk --release --target-platform android-arm,android-arm64 --build-number=${{ github.run_number }}
+        run: flutter build apk --release --target-platform android-arm,android-arm64 --build-number=${{ github.run_number }} --dart-define=BUILD_NUMBER=${{ github.run_number }}
 
       - name: Preparar arquivo
         run: |
@@ -68,7 +68,11 @@ jobs:
           files: |
             sabuflix.apk
             sabuflix.apk.sha256
+          # O começo do texto (a mensagem do commit) aparece no aviso de atualização do app.
           body: |
+            ${{ github.event.head_commit.message }}
+
+            ---
             APK do Sabuflix gerado a partir de `${{ github.ref_name }}` (${{ github.sha }}).
 
             **Instalar:** baixe `sabuflix.apk` no celular Android e abra o arquivo

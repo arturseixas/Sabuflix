@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/theme.dart';
 import '../data/library.dart';
 import '../widgets/common.dart';
+import '../widgets/update_ui.dart';
 import 'downloads.dart';
 import 'explore.dart';
 import 'home.dart';
@@ -55,13 +56,15 @@ class AppShell extends StatelessWidget {
           onPopInvokedWithResult: (didPop, _) {
             if (!didPop) Shell.tab.value = 0;
           },
-          child: Scaffold(
-            extendBody: true,
-            body: IndexedStack(
-              index: tab,
-              children: const [HomeScreen(), ExploreScreen(), SearchScreen(), MyListScreen(), DownloadsScreen()],
+          child: UpdateChecker(
+            child: Scaffold(
+              extendBody: true,
+              body: IndexedStack(
+                index: tab,
+                children: const [HomeScreen(), ExploreScreen(), SearchScreen(), MyListScreen(), DownloadsScreen()],
+              ),
+              bottomNavigationBar: _NavBar(tab: tab),
             ),
-            bottomNavigationBar: _NavBar(tab: tab),
           ),
         ),
       ),

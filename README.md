@@ -23,6 +23,11 @@ https://github.com/arturseixas/sabuflix/releases/latest/download/sabuflix.apk
   fechado, com notificação), junto com a legenda em português. A lista de versões para baixar vem
   **do menor arquivo para o maior**, com o tamanho real conferido no servidor; links mortos,
   páginas e streams HLS ficam de fora. O que já foi baixado toca do aparelho, sem internet.
+- **Atualização dentro do app** — ao abrir (e ao voltar para) o app, ele consulta a última release
+  no GitHub. Se houver build mais nova, mostra o que mudou (a mensagem do commit) e o botão
+  "Atualizar", que baixa o APK com notificação e abre o instalador do Android. "Depois" silencia
+  aquela build por 12 h. No fim da aba Downloads ficam a versão atual e "Procurar atualização".
+  O número da build vem do workflow (`--dart-define=BUILD_NUMBER`); compilado à mão, não procura.
 - Trailers continuam abrindo no app do YouTube.
 
 ## Fontes (addons do Stremio)
