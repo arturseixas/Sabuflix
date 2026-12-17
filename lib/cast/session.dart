@@ -183,7 +183,13 @@ class CastController extends ChangeNotifier {
           _started = true;
           phase = CastPhase.playing;
           if (s.duration != null && s.duration! > Duration.zero) {
-            _playback.saveProgress(videoId, s.position, s.duration!, seriesId: episode != null ? meta!.id : null);
+            _playback.saveProgress(
+              videoId,
+              s.position,
+              s.duration!,
+              seriesId: episode != null ? meta!.id : null,
+              meta: meta,
+            );
           }
         case CastState.paused:
           _started = true;

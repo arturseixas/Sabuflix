@@ -7,6 +7,8 @@ import '../data/cinemeta.dart';
 import '../data/library.dart';
 import '../data/models.dart';
 import '../data/playback.dart';
+import '../data/ratings.dart';
+import '../data/reco_service.dart';
 import '../widgets/actions.dart';
 import '../widgets/cast_ui.dart';
 import '../widgets/common.dart';
@@ -89,16 +91,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
                           ),
                         ),
                       ),
-                      if (detail.preview.genres.isNotEmpty)
-                        SliverToBoxAdapter(
-                          child: CatalogSection(
-                            title: 'Semelhantes',
-                            type: meta.type,
-                            catalogId: 'top',
-                            genre: detail.preview.genres.first,
-                            exclude: {meta.id},
-                          ),
-                        ),
+                      SliverToBoxAdapter(child: _Similar(detail: detail)),
                     ],
                     SliverToBoxAdapter(child: SizedBox(height: MediaQuery.paddingOf(context).bottom + 30)),
                   ],
@@ -360,6 +353,8 @@ class _Header extends StatelessWidget {
           const SizedBox(height: 24),
           Text(meta.description!, style: Sx.prose(color: const Color(0xFFCFCFCF))),
         ],
+        const SizedBox(height: 18),
+        _RateRow(meta: meta),
         if (loading) ...[
           const SizedBox(height: 24),
           const Skeleton(height: 12, radius: 3),
@@ -663,5 +658,66 @@ class _TrailerRow extends StatelessWidget {
         );
       },
     ),
+  );
+}
+
+/// "Gostei" / "Não é pra mim": ensina a recomendação.
+class _RateRow extends StatelessWidget {
+  const _RateRow({required this.meta});
+  final MetaPreview meta;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Ratings.instance,
+    builder: (context, _) {
+      final v = Ratings.instance.valueOf(meta.id);
+      Widget chip(int value, IconData on, IconData off, String label) => SxChip(
+        label: label,
+        icon: v == value ? on : off,
+        selected: v == value,
+        onTap: () {
+          HapticFeedback.selectionClick();
+          Ratings.instance.rate(meta, value);
+        },
+      );
+      return Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          chip(1, Icons.thumb_up_rounded, Icons.thumb_up_outlined, 'Gostei'),
+          chip(-1, Icons.thumb_down_rounded, Icons.thumb_down_outlined, 'Não é pra mim'),
+        ],
+      );
+    },
+  );
+}
+
+/// Semelhantes: parecidos com este título, do jeito da pessoa, e o que os fãs dele também viram.
+class _Similar extends StatefulWidget {
+  const _Similar({required this.detail});
+  final MetaDetail detail;
+
+  @override
+  State<_Similar> createState() => _SimilarState();
+}
+
+class _SimilarState extends State<_Similar> {
+  late final Future<List<MetaPreview>> _future = RecoService.instance.similarTo(widget.detail);
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<MetaPreview>>(
+    future: _future,
+    builder: (context, snap) {
+      final width = rowPosterWidth(context);
+      final items = snap.data;
+      if (snap.hasError || (items != null && items.isEmpty)) return const SizedBox.shrink();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SectionHeader(title: 'Semelhantes'),
+          if (items == null) PosterRowSkeleton(posterWidth: width) else PosterRow(items: items, posterWidth: width),
+        ],
+      );
+    },
   );
 }

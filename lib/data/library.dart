@@ -51,6 +51,28 @@ class Library extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Junta a lista vinda da conta (o que já está aqui fica na frente).
+  void merge(Iterable<MetaPreview> remote) {
+    var changed = false;
+    for (final m in remote) {
+      if (_list.contains(m)) continue;
+      _list.add(m);
+      changed = true;
+    }
+    if (!changed) return;
+    _write(_listKey, _list);
+    notifyListeners();
+  }
+
+  /// Ao sair da conta: a lista e o histórico ficam na conta, não no aparelho.
+  void clearAll() {
+    _list = [];
+    _recent = [];
+    _write(_listKey, _list);
+    _write(_recentKey, _recent);
+    notifyListeners();
+  }
+
   void clearRecent() {
     _recent = [];
     _write(_recentKey, _recent);

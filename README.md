@@ -46,6 +46,23 @@ https://github.com/arturseixas/sabuflix/releases/latest/download/sabuflix.apk
 
   Roku: Configurações > Sistema > Configurações avançadas do sistema > Controle por aplicativos
   móveis > Acesso à rede: Padrão.
+- **Para você** — recomendação híbrida (`lib/data/recommend.dart`), com as fileiras "Continuar
+  assistindo", "Para você", "Porque você viu X" e "Quem viu X também viu", "Gostei / Não é pra mim"
+  na página do título e "Semelhantes" pelo mesmo algoritmo:
+  1. **Sinais de gosto** por título: terminou 3 · assistiu 20%+ 2 · começou 0,6 · largou no começo
+     −0,5 · gostei 3,5 · não é pra mim −4 · Minha Lista 1,5 · baixou 2 · abriu a página 0,3. Séries
+     com vários episódios pesam mais; sinais antigos perdem força (meia-vida de 90 dias, mínimo 35%).
+  2. **Perfil de gosto**: soma ponderada das características de cada título — gêneros, década,
+     tipo e, pelos detalhes, direção (peso maior: cinema de autor), elenco e país.
+  3. **Candidatos**: catálogos dos gêneros preferidos (populares e aclamados), títulos parecidos com
+     o último curtido e a filtragem colaborativa do Supabase.
+  4. **Nota** = semelhança com o gosto (cosseno) + qualidade (nota IMDb) + força colaborativa; fica
+     de fora o que já viu, está vendo, não curtiu ou já está na lista.
+  5. **Variedade** (MMR): a fileira não enfileira tudo do mesmo gênero.
+- **Conta** (Supabase Auth, e-mail e senha) — opcional: sem conta tudo funciona no aparelho. Com conta,
+  Minha Lista, histórico, avaliações e Legendado/Dublado sincronizam entre aparelhos (local primeiro;
+  ao entrar, junta os dois lados), e a recomendação ganha o colaborativo. Sair limpa o aparelho;
+  "Excluir conta" apaga tudo na nuvem.
 - Trailers continuam abrindo no app do YouTube.
 
 ## Fontes (addons do Stremio)
@@ -89,7 +106,8 @@ Medido aqui com os addons reais (filme): ~1,2 s a frio e ~0,4 s com o app reaber
 lib/
   cast/      transmitir: descoberta (SSDP/mDNS), Roku, Google Cast, DLNA, ponte, sessão
   core/      tema (cores e tipografia), tradução de gêneros
-  data/      cliente Cinemeta, addons de fontes/legendas, escolha automática, Minha Lista
+  data/      cliente Cinemeta, addons de fontes/legendas, escolha automática, Minha Lista,
+             recomendação, conta e sincronização (Supabase)
   screens/   Início, Coleção, Buscar, Minha Lista, Detalhes, Player, navegação
   widgets/   componentes (botões, capas, fileiras, Legendado/Dublado, versões)
 test/        testes com respostas simuladas (Cinemeta e addons de fontes)
@@ -105,6 +123,19 @@ flutter build apk --release # gera build/app/outputs/flutter-apk/app-release.apk
 ```
 
 O workflow `.github/workflows/apk.yml` compila e publica o APK em **Releases** a cada push.
+
+## Supabase
+
+Esquema em `supabase/migrations/` (tabelas `profiles`, `my_list`, `watch_progress`, `ratings`, com RLS:
+cada pessoa só vê o que é seu). Funções:
+
+- `also_watched(meta_id)` — "quem viu X também viu": títulos que os fãs de X também curtem,
+  normalizado pela popularidade (tipo cosseno). Só devolve títulos com 2+ pessoas em comum.
+- `recommend_for_me()` — filtragem colaborativa item a item para quem está logado.
+- `delete_my_account()` — a pessoa apaga a própria conta.
+
+Para validar sem o Supabase: `psql -f supabase/tests/supabase_shim.sql -f supabase/migrations/*.sql
+-f supabase/tests/check.sql` num PostgreSQL comum.
 
 ## Assinatura
 

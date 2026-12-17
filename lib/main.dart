@@ -5,10 +5,12 @@ import 'package:path_provider/path_provider.dart';
 
 import 'core/theme.dart';
 import 'data/addons.dart';
+import 'data/cloud.dart';
 import 'data/cinemeta.dart';
 import 'data/downloads.dart';
 import 'data/library.dart';
 import 'data/playback.dart';
+import 'data/ratings.dart';
 import 'screens/shell.dart';
 
 Future<void> main() async {
@@ -16,7 +18,14 @@ Future<void> main() async {
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(Sx.overlay);
   MediaKit.ensureInitialized();
-  await Future.wait([Library.instance.load(), Playback.instance.load()]);
+  await Future.wait([
+    Library.instance.load(),
+    Playback.instance.load(),
+    Ratings.instance.load(),
+    // Conta: só lê a sessão salva no aparelho; sem rede, segue sem conta.
+    initCloud().timeout(const Duration(seconds: 4), onTimeout: () {}),
+  ]);
+  Account.instance.start();
   // Leitor de fontes: abre as conexões com os addons já agora e carrega as
   // respostas guardadas no aparelho, para o primeiro play não esperar rede.
   AddonClient.instance.warmUp();

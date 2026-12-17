@@ -178,10 +178,11 @@ class SxButton extends StatelessWidget {
 
 /// Pílula selecionável (gêneros, temporadas, catálogos).
 class SxChip extends StatelessWidget {
-  const SxChip({super.key, required this.label, required this.selected, required this.onTap});
+  const SxChip({super.key, required this.label, required this.selected, required this.onTap, this.icon});
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -197,9 +198,18 @@ class SxChip extends StatelessWidget {
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 8),
-          child: Text(
-            label,
-            style: Sx.ui(size: 12.5, color: selected ? Sx.canvas : Sx.textPrimary, weight: FontWeight.w500),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 15, color: selected ? Sx.canvas : Sx.textPrimary),
+                const SizedBox(width: 7),
+              ],
+              Text(
+                label,
+                style: Sx.ui(size: 12.5, color: selected ? Sx.canvas : Sx.textPrimary, weight: FontWeight.w500),
+              ),
+            ],
           ),
         ),
       ),

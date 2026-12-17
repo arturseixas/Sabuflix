@@ -12,7 +12,9 @@ import '../widgets/common.dart';
 import '../widgets/posters.dart';
 import 'details.dart' show nextEpisode;
 import 'player.dart';
+import 'account.dart';
 import 'shell.dart';
+import '../widgets/reco_rows.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -105,11 +107,13 @@ class _FadingTopBar extends StatelessWidget {
         );
       },
       child: TopBar(
-        trailing: GlassIconButton(
-          icon: Icons.search_rounded,
-          tooltip: 'Buscar',
-          size: 40,
-          onTap: () => Shell.tab.value = 2,
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GlassIconButton(icon: Icons.search_rounded, tooltip: 'Buscar', size: 40, onTap: () => Shell.tab.value = 2),
+            const SizedBox(width: 10),
+            const AccountButton(),
+          ],
         ),
       ),
     );
@@ -463,6 +467,8 @@ class _Sections extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        const ContinueWatchingRow(),
+        const PersonalRows(),
         const _RecentSection(),
         CatalogSection(
           title: 'Populares',

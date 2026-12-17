@@ -316,6 +316,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       finished ? d : _lastPosition,
       d,
       seriesId: widget.episode != null ? widget.meta.id : null,
+      meta: widget.meta,
     );
   }
 

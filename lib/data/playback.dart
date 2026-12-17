@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'addons.dart';
+import 'models.dart';
 import 'streams.dart';
 import 'subtitles.dart';
 
@@ -34,6 +35,63 @@ class WatchProgress {
       position: Duration(milliseconds: p),
       duration: Duration(milliseconds: d),
       updated: DateTime.fromMillisecondsSinceEpoch(t),
+    );
+  }
+}
+
+/// Um filme ou episódio no histórico: até onde foi, se terminou, e de que título é.
+/// Alimenta "Continuar assistindo", a recomendação e a sincronização da conta.
+class WatchEntry {
+  const WatchEntry({
+    required this.videoId,
+    required this.meta,
+    required this.position,
+    required this.duration,
+    required this.finished,
+    required this.updated,
+  });
+
+  final String videoId;
+
+  /// O filme, ou a série do episódio.
+  final MetaPreview meta;
+  final Duration position;
+  final Duration duration;
+  final bool finished;
+  final DateTime updated;
+
+  String get metaId => meta.id;
+  bool get isEpisode => videoId.contains(':');
+  double get fraction =>
+      finished ? 1 : (duration.inMilliseconds <= 0 ? 0 : position.inMilliseconds / duration.inMilliseconds);
+
+  /// Episódio reconstruído do id ("tt0903747:1:2"), para tocar direto.
+  Episode? get episode {
+    final p = videoId.split(':');
+    if (p.length < 3) return null;
+    final season = int.tryParse(p[1]), number = int.tryParse(p[2]);
+    if (season == null || number == null) return null;
+    return Episode(id: videoId, season: season, number: number, title: 'Episódio $number');
+  }
+
+  Map<String, dynamic> toJson() => {
+    'v': videoId,
+    'm': meta.toJson(),
+    'p': position.inMilliseconds,
+    'd': duration.inMilliseconds,
+    'f': finished,
+    't': updated.millisecondsSinceEpoch,
+  };
+
+  static WatchEntry? fromJson(dynamic j) {
+    if (j is! Map || j['v'] is! String || j['m'] is! Map) return null;
+    return WatchEntry(
+      videoId: j['v'] as String,
+      meta: MetaPreview.fromJson(Map<String, dynamic>.from(j['m'] as Map)),
+      position: Duration(milliseconds: (j['p'] as num?)?.toInt() ?? 0),
+      duration: Duration(milliseconds: (j['d'] as num?)?.toInt() ?? 0),
+      finished: j['f'] == true,
+      updated: DateTime.fromMillisecondsSinceEpoch((j['t'] as num?)?.toInt() ?? 0),
     );
   }
 }
@@ -76,12 +134,15 @@ class Playback extends ChangeNotifier {
   static const _modeKey = 'sabuflix.audio_mode';
   static const _progressKey = 'sabuflix.progress';
   static const _lastEpisodeKey = 'sabuflix.last_episode';
+  static const _historyKey = 'sabuflix.history';
+  static const _maxHistory = 500;
   static const _maxProgress = 300;
 
   SharedPreferences? _prefs;
   AudioMode _mode = AudioMode.legendado;
   Map<String, WatchProgress> _progress = {};
   Map<String, String> _lastEpisode = {};
+  Map<String, WatchEntry> _history = {};
 
   AudioMode get mode => _mode;
 
@@ -92,6 +153,10 @@ class Playback extends ChangeNotifier {
       final raw = jsonDecode(_prefs!.getString(_progressKey) ?? '{}');
       if (raw is Map) {
         _progress = {for (final e in raw.entries) '${e.key}': ?WatchProgress.fromJson(e.value)};
+      }
+      final hist = jsonDecode(_prefs!.getString(_historyKey) ?? '[]');
+      if (hist is List) {
+        _history = {for (final e in hist.map(WatchEntry.fromJson).whereType<WatchEntry>()) e.videoId: e};
       }
       final last = jsonDecode(_prefs!.getString(_lastEpisodeKey) ?? '{}');
       if (last is Map) _lastEpisode = last.map((k, v) => MapEntry('$k', '$v'));
@@ -115,23 +180,102 @@ class Playback extends ChangeNotifier {
   /// Último episódio aberto de uma série.
   String? lastEpisode(String seriesId) => _lastEpisode[seriesId];
 
-  void saveProgress(String videoId, Duration position, Duration duration, {String? seriesId}) {
+  void saveProgress(String videoId, Duration position, Duration duration, {String? seriesId, MetaPreview? meta}) {
     if (duration.inSeconds < 1) return;
     final p = WatchProgress(position: position, duration: duration, updated: DateTime.now());
-    if (p.fraction >= 0.93) {
+    final finished = p.fraction >= 0.93;
+    if (finished) {
       _progress.remove(videoId); // terminou
     } else {
       _progress[videoId] = p;
     }
     if (seriesId != null) _lastEpisode[seriesId] = videoId;
+    if (meta != null) {
+      final before = _history[videoId];
+      _history[videoId] = WatchEntry(
+        videoId: videoId,
+        meta: meta,
+        position: position,
+        duration: duration,
+        finished: finished || (before?.finished ?? false), // terminou uma vez: conta para o gosto
+        updated: p.updated,
+      );
+    }
+    _trim();
+    _persist();
+    notifyListeners();
+  }
+
+  void _trim() {
     if (_progress.length > _maxProgress) {
       final keys = _progress.keys.toList()..sort((a, b) => _progress[a]!.updated.compareTo(_progress[b]!.updated));
       for (final k in keys.take(_progress.length - _maxProgress)) {
         _progress.remove(k);
       }
     }
+    if (_history.length > _maxHistory) {
+      final keys = _history.keys.toList()..sort((a, b) => _history[a]!.updated.compareTo(_history[b]!.updated));
+      for (final k in keys.take(_history.length - _maxHistory)) {
+        _history.remove(k);
+      }
+    }
+  }
+
+  void _persist() {
     _prefs?.setString(_progressKey, jsonEncode(_progress.map((k, v) => MapEntry(k, v.toJson()))));
     _prefs?.setString(_lastEpisodeKey, jsonEncode(_lastEpisode));
+    _prefs?.setString(_historyKey, jsonEncode(_history.values.map((e) => e.toJson()).toList()));
+  }
+
+  /// Ao sair da conta: progresso e histórico ficam na conta, não no aparelho.
+  void clearUserData() {
+    _progress = {};
+    _lastEpisode = {};
+    _history = {};
+    _persist();
+    notifyListeners();
+  }
+
+  /// Histórico (mais recente primeiro).
+  List<WatchEntry> get history => _history.values.toList()..sort((a, b) => b.updated.compareTo(a.updated));
+
+  /// "Continuar assistindo": um item por título (o episódio mais recente da série),
+  /// só o que dá para retomar, mais recente primeiro.
+  List<WatchEntry> continueWatching({int limit = 20}) {
+    final seen = <String>{};
+    final out = <WatchEntry>[];
+    for (final e in history) {
+      if (!seen.add(e.metaId)) continue; // o mais recente do título decide
+      final p = _progress[e.videoId];
+      if (e.finished || p == null || !p.resumable) continue;
+      out.add(e);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  /// Junta o histórico vindo da nuvem: fica o mais recente de cada vídeo.
+  void mergeHistory(Iterable<WatchEntry> remote) {
+    var changed = false;
+    for (final r in remote) {
+      final local = _history[r.videoId];
+      if (local != null && !r.updated.isAfter(local.updated)) continue;
+      _history[r.videoId] = r;
+      changed = true;
+      if (r.finished) {
+        _progress.remove(r.videoId);
+      } else if (r.duration > Duration.zero) {
+        _progress[r.videoId] = WatchProgress(position: r.position, duration: r.duration, updated: r.updated);
+      }
+      if (r.isEpisode) {
+        final last = _lastEpisode[r.metaId];
+        final lastEntry = last == null ? null : _history[last];
+        if (lastEntry == null || !r.updated.isBefore(lastEntry.updated)) _lastEpisode[r.metaId] = r.videoId;
+      }
+    }
+    if (!changed) return;
+    _trim();
+    _persist();
     notifyListeners();
   }
 
