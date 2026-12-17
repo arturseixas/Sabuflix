@@ -11,6 +11,7 @@ import '../data/playback.dart';
 import '../data/models.dart';
 import '../data/streams.dart';
 import '../data/subtitles.dart';
+import '../widgets/cast_ui.dart';
 import '../widgets/common.dart';
 import '../widgets/playback_ui.dart';
 
@@ -452,6 +453,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _resolve(mode: choice.mode, preferred: choice.source);
   }
 
+  /// Passa para a TV do ponto em que está, e fecha o player do celular.
+  Future<void> _castToTv() async {
+    final wasPlaying = _player.state.playing;
+    await _player.pause();
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    final started = await castTo(
+      context,
+      widget.meta,
+      episode: widget.episode,
+      from: _started ? _lastPosition : null,
+      indianTitle: widget.indianTitle,
+    );
+    if (!mounted) return;
+    if (started && route != null) {
+      _saveProgress();
+      Navigator.of(context).removeRoute(route);
+    } else if (wasPlaying) {
+      await _player.play();
+    }
+  }
+
   Future<void> _openTracks() async {
     await showModalBottomSheet<void>(
       context: context,
@@ -516,6 +539,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
             style: Sx.ui(size: 14, weight: FontWeight.w600),
           ),
         ),
+        MaterialCustomButton(icon: const Icon(Icons.cast_rounded), onPressed: _castToTv),
+        const SizedBox(width: 4),
         MaterialCustomButton(icon: const Icon(Icons.subtitles_outlined), onPressed: _openTracks),
         const SizedBox(width: 4),
         MaterialCustomButton(icon: const Icon(Icons.tune_rounded), onPressed: _openVersions),

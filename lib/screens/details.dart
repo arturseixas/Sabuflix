@@ -8,6 +8,7 @@ import '../data/library.dart';
 import '../data/models.dart';
 import '../data/playback.dart';
 import '../widgets/actions.dart';
+import '../widgets/cast_ui.dart';
 import '../widgets/common.dart';
 import '../widgets/download_ui.dart';
 import '../widgets/playback_ui.dart';
@@ -102,7 +103,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
                     SliverToBoxAdapter(child: SizedBox(height: MediaQuery.paddingOf(context).bottom + 30)),
                   ],
                 ),
-                _TopActions(meta: meta, controller: _scroll),
+                _TopActions(meta: meta, detail: detail, controller: _scroll),
               ],
             );
           },
@@ -113,9 +114,16 @@ class _DetailsScreenState extends State<DetailsScreen> {
 }
 
 class _TopActions extends StatelessWidget {
-  const _TopActions({required this.meta, required this.controller});
+  const _TopActions({required this.meta, required this.detail, required this.controller});
   final MetaPreview meta;
+  final MetaDetail? detail;
   final ScrollController controller;
+
+  void _cast(BuildContext context) {
+    final d = detail;
+    if (meta.isSeries && d == null) return; // ainda não se sabe o episódio
+    castTo(context, meta, episode: d == null ? null : nextEpisode(d), indianTitle: _isIndian(d));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -152,6 +160,8 @@ class _TopActions extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 12),
+              CastButton(onTap: () => _cast(context)),
+              const SizedBox(width: 8),
               ListenableBuilder(
                 listenable: Library.instance,
                 builder: (context, _) {

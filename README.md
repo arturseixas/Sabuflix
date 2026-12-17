@@ -28,6 +28,24 @@ https://github.com/arturseixas/sabuflix/releases/latest/download/sabuflix.apk
   "Atualizar", que baixa o APK com notificação e abre o instalador do Android. "Depois" silencia
   aquela build por 12 h. No fim da aba Downloads ficam a versão atual e "Procurar atualização".
   O número da build vem do workflow (`--dart-define=BUILD_NUMBER`); compilado à mão, não procura.
+- **Transmitir para a TV** — ícone de transmitir no topo da página do título e no player (passa do
+  ponto em que está). Acha as TVs da rede sozinho e funciona com quatro tipos:
+
+  | TV | Protocolo | Legenda | Começa de onde parou | Avançar |
+  |---|---|---|---|---|
+  | Roku | ECP ("Play on Roku", porta 8060) | não | não | voltar 10 s |
+  | Google TV / Chromecast | Google Cast (CASTV2, porta 8009) | sim (WebVTT) | sim | sim |
+  | Samsung, LG e outras | DLNA / UPnP AVTransport | sim (SRT) | sim | sim |
+
+  A escolha de fonte considera o que cada TV toca (`StreamSource.tvAdjustment`): evita arquivo com
+  hindi + original (a TV tocaria o hindi), MKV/HEVC/DTS no Google TV e HLS por DLNA. Quando a fonte
+  exige cabeçalhos — e sempre no DLNA — o vídeo passa por uma ponte no celular (`CastRelay`,
+  servidor HTTP local com Range, HLS reescrito e legenda); aí o app precisa ficar aberto. Se a TV
+  não conseguir tocar uma fonte, a próxima entra sozinha. O celular vira controle remoto, e uma
+  barrinha "Na TV" fica acima da navegação.
+
+  Roku: Configurações > Sistema > Configurações avançadas do sistema > Controle por aplicativos
+  móveis > Acesso à rede: Padrão.
 - Trailers continuam abrindo no app do YouTube.
 
 ## Fontes (addons do Stremio)
@@ -69,6 +87,7 @@ Medido aqui com os addons reais (filme): ~1,2 s a frio e ~0,4 s com o app reaber
 
 ```
 lib/
+  cast/      transmitir: descoberta (SSDP/mDNS), Roku, Google Cast, DLNA, ponte, sessão
   core/      tema (cores e tipografia), tradução de gêneros
   data/      cliente Cinemeta, addons de fontes/legendas, escolha automática, Minha Lista
   screens/   Início, Coleção, Buscar, Minha Lista, Detalhes, Player, navegação

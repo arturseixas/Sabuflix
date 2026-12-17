@@ -248,6 +248,10 @@ class Playback extends ChangeNotifier {
     return future;
   }
 
+  /// Plano para transmitir: mesma corrida, com a nota ajustada para a TV (não fica guardado).
+  Future<PlaybackPlan> resolveForTv(String type, String id, TvTarget tv, {AudioMode? mode, bool indianTitle = false}) =>
+      SourceRace(client: _client, type: type, id: id, requested: mode ?? _mode, indianTitle: indianTitle, tv: tv).run();
+
   /// Esquece o plano guardado (quando nenhuma fonte dele abriu).
   void forget(String type, String id) => _plans.removeWhere((k, _) => k.startsWith('$type|$id|'));
 
@@ -285,6 +289,7 @@ class SourceRace {
     required this.id,
     required this.requested,
     this.indianTitle = false,
+    this.tv,
     this.settle = const Duration(milliseconds: 1800),
     this.deadline = const Duration(seconds: 7),
   });
@@ -294,6 +299,9 @@ class SourceRace {
   final String id;
   final AudioMode requested;
   final bool indianTitle;
+
+  /// Transmitindo para uma TV: a escolha considera o que ela consegue tocar.
+  final TvTarget? tv;
 
   /// Sem uma fonte "boa" (1080p leve, áudio certo), espera até aqui por uma melhor.
   final Duration settle;
@@ -364,7 +372,7 @@ class SourceRace {
 
   /// Nota final: a da fonte, menos a demora do servidor dela (servidor lento = buffer).
   double _score(StreamSource s, AudioMode mode) {
-    var score = s.score(mode, indianTitle: indianTitle);
+    var score = s.score(mode, indianTitle: indianTitle, tv: tv);
     final ms = _checks[s.url]?.latency.inMilliseconds ?? 0;
     if (ms > 1200) score -= ((ms - 1200) / 100).clamp(0, 30);
     return score;
@@ -379,7 +387,7 @@ class SourceRace {
       _candidates.putIfAbsent(s.url, () => s);
     }
     // Se chegou algo entre as 6 melhores, testa já, mesmo com a fila cheia.
-    final top = rankSources(_candidates.values, _effective, indianTitle: indianTitle).take(6);
+    final top = rankSources(_candidates.values, _effective, indianTitle: indianTitle, tv: tv).take(6);
     for (final s in top) {
       if (_probing.length >= _maxProbes) break;
       if (_probing.add(s.url)) _probe(s);
@@ -406,7 +414,7 @@ class SourceRace {
     final inFlight = _probing.where((u) => !_checks.containsKey(u)).length;
     var room = 12 - inFlight;
     if (room <= 0) return;
-    final ranked = rankSources(_candidates.values, _effective, indianTitle: indianTitle);
+    final ranked = rankSources(_candidates.values, _effective, indianTitle: indianTitle, tv: tv);
     for (final s in ranked) {
       if (room <= 0 || _probing.length >= _maxProbes) break;
       if (!_probing.add(s.url)) continue;
@@ -463,7 +471,7 @@ class SourceRace {
       });
     if (passed.isEmpty && !force) return;
     final failed = all.where((s) => _checks[s.url]?.ok == false).toSet();
-    final ranked = rankSources(all, mode, indianTitle: indianTitle);
+    final ranked = rankSources(all, mode, indianTitle: indianTitle, tv: tv);
     final sources = <StreamSource>[
       ...passed,
       ...ranked.where((s) => !passed.contains(s) && !failed.contains(s)),
@@ -491,7 +499,7 @@ class SourceRace {
     final plan = _plan!;
     final known = plan.sources.map((s) => s.url).toSet();
     final fresh = list.where((s) => known.add(s.url));
-    plan.sources.addAll(rankSources(fresh, plan.effective, indianTitle: indianTitle));
+    plan.sources.addAll(rankSources(fresh, plan.effective, indianTitle: indianTitle, tv: tv));
   }
 }
 

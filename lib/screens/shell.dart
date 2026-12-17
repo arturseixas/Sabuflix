@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/theme.dart';
 import '../data/library.dart';
+import '../widgets/cast_ui.dart';
 import '../widgets/common.dart';
 import '../widgets/update_ui.dart';
 import 'downloads.dart';
@@ -63,7 +64,13 @@ class AppShell extends StatelessWidget {
                 index: tab,
                 children: const [HomeScreen(), ExploreScreen(), SearchScreen(), MyListScreen(), DownloadsScreen()],
               ),
-              bottomNavigationBar: _NavBar(tab: tab),
+              bottomNavigationBar: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const CastMiniBar(),
+                  _NavBar(tab: tab),
+                ],
+              ),
             ),
           ),
         ),

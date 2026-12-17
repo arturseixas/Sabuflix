@@ -2,6 +2,9 @@
 // (qualidade, tamanho, idioma) e com uma nota para a escolha automática.
 
 /// Como o usuário quer assistir: áudio original com legenda em português, ou dublado.
+/// Para onde vai o vídeo quando é transmitido: cada TV toca formatos diferentes.
+enum TvTarget { roku, googleCast, dlna }
+
 enum AudioMode {
   legendado,
   dublado;
@@ -329,7 +332,7 @@ class StreamSource {
 
   /// Nota para ordenar as fontes. Pensada para celular: 1080p leve na frente,
   /// 4K pesado e "remux" atrás, e áudio coerente com o modo escolhido.
-  double score(AudioMode mode, {bool indianTitle = false}) {
+  double score(AudioMode mode, {bool indianTitle = false, TvTarget? tv}) {
     var s = switch (height) {
       1080 => 100.0,
       1440 => 90.0,
@@ -380,6 +383,37 @@ class StreamSource {
         if (fromDubbedAddon) s -= 200; // só como último recurso
         if (!indianTitle && indianDubOnly) s -= 60;
     }
+    if (tv != null) s += tvAdjustment(tv, mode, indianTitle: indianTitle);
+    return s;
+  }
+
+  late final bool _dtsAudio = _has(r'\bdts\b|dts-hd|truehd|atmos');
+
+  /// Na TV não dá para escolher a faixa de áudio nem o formato: o arquivo tem que
+  /// tocar como está. Ajuste da nota para cada tipo de TV.
+  double tvAdjustment(TvTarget tv, AudioMode mode, {bool indianTitle = false}) {
+    var s = 0.0;
+    if (isDash) s -= 80;
+    // Arquivo com hindi + original: a TV toca a faixa principal, quase sempre o hindi.
+    final multiAudio = audioLanguages.length > 1;
+    if (mode == AudioMode.legendado && !indianTitle && multiAudio && audioLanguages.contains('hi')) s -= 45;
+    if (mode == AudioMode.dublado && multiAudio && hasPortugueseAudio && !fromDubbedAddon) s -= 20;
+    final mkv = !isAdaptive && !RegExp(r'\.mp4\b|\bmp4\b', caseSensitive: false).hasMatch('$url\n$_text');
+    switch (tv) {
+      case TvTarget.googleCast:
+        // O player padrão do Google toca bem HLS e MP4 H.264; MKV, HEVC e DTS, nem sempre.
+        if (mkv) s -= 35;
+        if (hevc || tenBit) s -= 25;
+        if (_dtsAudio) s -= 30;
+        if (isHls) s += 10;
+      case TvTarget.roku:
+        if (_dtsAudio) s -= 20; // Roku não decodifica DTS
+        if (tenBit) s -= 5;
+      case TvTarget.dlna:
+        if (isHls) s -= 50; // HLS por DLNA quase nunca funciona
+        if (_dtsAudio) s -= 25; // Samsung e LG novas tiraram o DTS
+    }
+    if (headers.isNotEmpty) s -= 5; // precisa da ponte no celular
     return s;
   }
 
@@ -391,13 +425,18 @@ class StreamSource {
 }
 
 /// Ordena as fontes da melhor para a pior, sem repetir links.
-List<StreamSource> rankSources(Iterable<StreamSource> sources, AudioMode mode, {bool indianTitle = false}) {
+List<StreamSource> rankSources(
+  Iterable<StreamSource> sources,
+  AudioMode mode, {
+  bool indianTitle = false,
+  TvTarget? tv,
+}) {
   final unique = <String, StreamSource>{};
   for (final s in sources) {
     unique.putIfAbsent(s.url, () => s);
   }
   final list = unique.values.toList();
-  final scores = {for (final s in list) s: s.score(mode, indianTitle: indianTitle)};
+  final scores = {for (final s in list) s: s.score(mode, indianTitle: indianTitle, tv: tv)};
   // Ordenação estável: em empate, mantém a ordem do addon (que já vem por qualidade).
   final indexed = list.asMap().entries.toList()
     ..sort((a, b) {
