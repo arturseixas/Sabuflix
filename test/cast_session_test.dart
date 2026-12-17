@@ -20,7 +20,18 @@ const orig = Addon(id: 'orig', role: AddonRole.original, manifestUrl: 'https://o
 const subsAddon = Addon(id: 'subs', role: AddonRole.subtitles, manifestUrl: 'https://subs.test/manifest.json');
 
 class FakeTv extends CastReceiver {
-  FakeTv(this.device, {this.seekable = true, this.subs = true, this.reject = const {}, this.rejectAll});
+  FakeTv(
+    this.device, {
+    this.seekable = true,
+    this.subs = true,
+    this.reject = const {},
+    this.rejectAll,
+    this.formats = const {'mkv', 'mp4', 'm3u8'},
+  });
+  final Set<String> formats;
+  @override
+  Future<String?> mimeFor(String container) async =>
+      formats.contains(container) ? CastMedia.standardMime(container) : null;
   @override
   final CastDevice device;
   final bool seekable;
@@ -215,6 +226,57 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 400));
     expect(fake.loads.map((m) => m.url), containsAllInOrder(['https://cdn.test/a.mp4', 'https://cdn.test/b.mp4']));
     await c.stop();
+  });
+
+  test('TV recusou o arquivo e ficou parada: troca rápido e diz o que tentou', () async {
+    final fake = FakeTv(tv(CastKind.dlna))..next = const CastStatus(CastState.idle);
+    final c = CastController(
+      receiverFactory: (_) => fake,
+      relay: relay,
+      playback: fakePlayback([
+        {'name': 'A 1080p', 'description': '2 GB', 'url': 'https://cdn.test/a.mkv'},
+        {'name': 'B 720p', 'description': 'MP4 1 GB', 'url': 'https://cdn.test/b.mp4'},
+      ]),
+      pollEvery: const Duration(milliseconds: 20),
+      idleTimeout: const Duration(milliseconds: 60),
+      startTimeout: const Duration(seconds: 30),
+    );
+    await c.start(tv(CastKind.dlna), meta);
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(fake.loads, hasLength(2));
+    expect(c.phase, CastPhase.failed);
+    expect(c.message, contains('2 versões tentadas'));
+    expect(c.message, contains('1080p MKV'));
+    await c.stop();
+  });
+
+  test('TV que não toca MKV: pula direto para a versão MP4, sem tentar mandar', () async {
+    final fake = FakeTv(tv(CastKind.dlna), formats: {'mp4'});
+    final c = CastController(
+      receiverFactory: (_) => fake,
+      relay: relay,
+      playback: fakePlayback([
+        {'name': 'A 1080p', 'description': '2 GB', 'url': 'https://cdn.test/a.mkv'},
+        {'name': 'B 720p', 'description': 'MP4 1 GB', 'url': 'https://cdn.test/b.mp4'},
+      ]),
+      pollEvery: const Duration(milliseconds: 30),
+    );
+    await c.start(tv(CastKind.dlna), meta);
+    await settle(c);
+    expect(fake.loads, hasLength(1));
+    expect(fake.loads.single.container, 'mp4');
+    expect(fake.loads.single.mime, 'video/mp4');
+    await c.stop();
+  });
+
+  test('DLNA nunca recebe HLS', () {
+    final hls = StreamSource.fromJson(
+      {'name': 'X 1080p', 'description': 'HLS', 'url': 'https://a.test/x.m3u8'},
+      addonId: 'x',
+      dubbed: false,
+    )!;
+    final mkv = StreamSource.fromJson({'name': 'X 480p', 'url': 'https://a.test/y.mkv'}, addonId: 'x', dubbed: false)!;
+    expect(rankSources([hls, mkv], AudioMode.legendado, tv: TvTarget.dlna).first, mkv);
   });
 
   group('escolha de fonte para a TV', () {

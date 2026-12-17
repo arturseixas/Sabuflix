@@ -37,6 +37,7 @@ class CastController extends ChangeNotifier {
     Playback? playback,
     this.pollEvery = const Duration(milliseconds: 1500),
     this.startTimeout = const Duration(seconds: 25),
+    this.idleTimeout = const Duration(seconds: 8),
   }) : _factory = receiverFactory ?? receiverFor,
        _relay = relay ?? CastRelay.instance,
        _playback = playback ?? Playback.instance;
@@ -48,6 +49,12 @@ class CastController extends ChangeNotifier {
 
   /// Sem começar a tocar nesse tempo, troca de fonte.
   final Duration startTimeout;
+
+  /// A TV voltou a ficar parada (recusou o arquivo) por esse tempo: troca já.
+  final Duration idleTimeout;
+
+  /// Versões que a TV não conseguiu tocar nesta tentativa (para o aviso de erro).
+  final tried = <String>[];
 
   final CastReceiver Function(CastDevice) _factory;
   final CastRelay _relay;
@@ -91,6 +98,7 @@ class CastController extends ChangeNotifier {
     this.episode = episode;
     phase = CastPhase.connecting;
     message = null;
+    tried.clear();
     status = const CastStatus(CastState.idle);
     _started = false;
     notifyListeners();
@@ -120,6 +128,7 @@ class CastController extends ChangeNotifier {
       phase = CastPhase.loading;
       notifyListeners();
       final s = plan.sources[i];
+      tried.add([s.qualityLabel, containerOf(s).toUpperCase(), ?s.sizeLabel].join(' '));
       try {
         final media = await _prepare(s, rx, tv, plan, start);
         await rx.load(media).timeout(const Duration(seconds: 30));
@@ -132,7 +141,7 @@ class CastController extends ChangeNotifier {
         if (e.message.contains('Controle por aplicativos')) return _fail(e.message);
       } catch (_) {}
     }
-    if (gen == _generation) _fail('A TV não conseguiu tocar este título. Tente outra TV ou assista no celular.');
+    if (gen == _generation) _failAll();
   }
 
   /// Link para a TV (direto ou pela ponte) e a legenda, se a TV aceitar.
@@ -149,13 +158,18 @@ class CastController extends ChangeNotifier {
         subtitle = pick;
       }
     }
+    // O nome do formato que esta TV aceita (DLNA pergunta à TV). Não toca: próxima fonte.
+    final container = containerOf(s);
+    final tvMime = await rx.mimeFor(container);
+    if (tvMime == null) throw CastException('A TV não toca ${container.toUpperCase()}.');
     // DLNA: sempre pela ponte (HTTPS e legenda Samsung). Roku e Google: só se a fonte exigir cabeçalhos.
     relayed = tv.kind == CastKind.dlna || s.headers.isNotEmpty;
-    final url = relayed ? await _relay.mediaUrl(s, tvHost: tv.host, captionUrl: srt) : s.url;
+    final url = relayed ? await _relay.mediaUrl(s, tvHost: tv.host, captionUrl: srt, mime: tvMime) : s.url;
     final e = episode;
     return CastMedia(
       url: url,
-      container: containerOf(s),
+      container: container,
+      mimeOverride: tvMime,
       title: meta!.name,
       subtitle: e == null ? null : 'T${e.season}:E${e.number} · ${e.title}',
       image: meta!.posterUrl,
@@ -202,8 +216,10 @@ class CastController extends ChangeNotifier {
           return;
         case CastState.loading:
         case CastState.idle:
-          // Não começou em 25 s: a TV não deu conta desta fonte.
-          if (!_started && DateTime.now().difference(_loadedAt) > startTimeout) {
+          final waited = DateTime.now().difference(_loadedAt);
+          // Parada depois de receber o vídeo = a TV recusou ("arquivo não reconhecido"):
+          // troca logo. Carregando há tempo demais: a TV não deu conta desta fonte.
+          if (!_started && ((s.state == CastState.idle && waited > idleTimeout) || waited > startTimeout)) {
             _next(gen, Duration.zero);
             return;
           }
@@ -216,11 +232,17 @@ class CastController extends ChangeNotifier {
   void _next(int gen, Duration at) {
     _poll?.cancel();
     if (_plan == null || _index + 1 >= _plan!.sources.length) {
-      _fail('A TV não conseguiu tocar este título.');
+      _failAll();
       return;
     }
     unawaited(_load(_index + 1, at, gen));
   }
+
+  /// Nenhuma versão tocou: diz quais foram tentadas (ajuda a entender o porquê).
+  void _failAll() => _fail(
+    'A TV não conseguiu tocar este título (${tried.length} ${tried.length == 1 ? 'versão tentada' : 'versões tentadas'}: '
+    '${tried.take(4).join(', ')}). Tente outra TV ou assista no celular.',
+  );
 
   void _fail(String text) {
     _poll?.cancel();

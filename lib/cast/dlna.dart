@@ -22,6 +22,38 @@ class DlnaReceiver extends CastReceiver {
   @override
   bool get canSubtitle => true;
 
+  Set<String>? _sink;
+
+  /// Formatos que a TV declara tocar (ConnectionManager:GetProtocolInfo → Sink).
+  Future<Set<String>> sinkMimes() async {
+    final cached = _sink;
+    if (cached != null) return cached;
+    final url = device.connectionManagerUrl;
+    var mimes = <String>{};
+    if (url != null) {
+      try {
+        final res = await _client
+            .post(
+              Uri.parse(url),
+              headers: {
+                'Content-Type': 'text/xml; charset="utf-8"',
+                'SOAPACTION': '"urn:schemas-upnp-org:service:ConnectionManager:1#GetProtocolInfo"',
+              },
+              body: soapEnvelope('GetProtocolInfo', const {}, service: 'ConnectionManager'),
+            )
+            .timeout(const Duration(seconds: 6));
+        if (res.statusCode == 200) {
+          final sink = XmlDocument.parse(res.body).findAllElements('Sink').firstOrNull?.innerText ?? '';
+          mimes = parseSinkMimes(sink);
+        }
+      } catch (_) {}
+    }
+    return _sink = mimes;
+  }
+
+  @override
+  Future<String?> mimeFor(String container) async => pickMime(container, await sinkMimes());
+
   Future<XmlDocument> _soap(String action, Map<String, String> args) async {
     final url = device.avTransportUrl;
     if (url == null) throw CastException('Esta TV não aceita vídeo por DLNA.');
@@ -113,11 +145,34 @@ String _escape(String s) => s
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&apos;');
 
-String soapEnvelope(String action, Map<String, String> args) {
+/// "http-get:*:video/x-mkv:*,http-get:*:video/mp4:DLNA..." → {video/x-mkv, video/mp4}
+Set<String> parseSinkMimes(String sink) => {
+  for (final entry in sink.split(','))
+    if (entry.split(':') case [final proto, _, final mime, ...] when proto.trim() == 'http-get' && mime.isNotEmpty)
+      mime.trim().toLowerCase(),
+};
+
+/// O nome de tipo que a TV usa para [container]. Lista vazia (TV não disse): o comum.
+/// TV disse e não tem nenhum nome desse formato: null (ela não toca).
+String? pickMime(String container, Set<String> sink) {
+  final candidates = switch (container) {
+    'mp4' => ['video/mp4', 'video/mpeg4', 'video/x-mp4', 'video/m4v', 'video/x-m4v'],
+    'webm' => ['video/webm'],
+    'm3u8' => ['application/vnd.apple.mpegurl', 'application/x-mpegurl'],
+    _ => ['video/x-matroska', 'video/x-mkv', 'video/mkv', 'video/matroska'],
+  };
+  if (sink.isEmpty || sink.contains('*') || sink.contains('video/*')) return candidates.first;
+  for (final c in candidates) {
+    if (sink.contains(c)) return c;
+  }
+  return null;
+}
+
+String soapEnvelope(String action, Map<String, String> args, {String service = 'AVTransport'}) {
   final params = args.entries.map((e) => '<${e.key}>${_escape(e.value)}</${e.key}>').join();
   return '<?xml version="1.0" encoding="utf-8"?>'
       '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'
-      '<s:Body><u:$action xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">$params</u:$action></s:Body>'
+      '<s:Body><u:$action xmlns:u="urn:schemas-upnp-org:service:$service:1">$params</u:$action></s:Body>'
       '</s:Envelope>';
 }
 

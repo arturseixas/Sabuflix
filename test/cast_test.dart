@@ -108,6 +108,21 @@ void main() {
           return;
         }
         final p = req.uri.path;
+        if (p == '/assinado' || p == '/play/123') {
+          // Como um link assinado do R2: só GET; e o servidor não diz o tipo.
+          if (req.method == 'HEAD') {
+            res.statusCode = 403;
+          } else {
+            final m = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(req.headers.value('range') ?? 'bytes=0-999')!;
+            final a = int.parse(m[1]!), b = int.parse(m[2]!);
+            res.statusCode = 206;
+            res.headers.contentType = ContentType.binary;
+            res.headers.set('content-range', 'bytes $a-$b/${bytes.length}');
+            res.add(bytes.sublist(a, b + 1));
+          }
+          await res.close();
+          return;
+        }
         if (p == '/master.m3u8') {
           res.headers.contentType = ContentType.parse('application/vnd.apple.mpegurl');
           res.write('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000\nhd/index.m3u8\n');
@@ -156,6 +171,29 @@ void main() {
       expect(res.headers['captioninfo.sec'], 'http://127.0.0.1/s/x.srt');
       expect(res.headers['access-control-allow-origin'], '*');
       expect(seenHeaders['referer'], 'https://origem.test/');
+    });
+
+    test('TV pergunta com HEAD: a ponte pergunta à fonte com GET de 1 byte (link assinado só aceita GET)', () async {
+      final s = source(up('/assinado'), headers: {'Referer': 'https://origem.test/'}, desc: 'Filme.1080p.mkv');
+      final url = await relay.mediaUrl(s, tvHost: '127.0.0.1');
+      final head = await http.head(Uri.parse(url));
+      expect(head.statusCode, 200);
+      expect(head.headers['content-length'], '1000');
+      expect(head.headers['content-type'], 'video/x-matroska');
+      expect(head.headers['accept-ranges'], 'bytes');
+      expect(seenHeaders['range'], 'bytes=0-0');
+      // E o GET normal continua igual.
+      final get = await http.get(Uri.parse(url), headers: {'Range': 'bytes=5-9'});
+      expect(get.statusCode, 206);
+      expect(get.bodyBytes, bytes.sublist(5, 10));
+    });
+
+    test('sem extensão e sem tipo na fonte: usa o que se sabe (MP4), não "MKV" por padrão', () async {
+      final s = source(up('/play/123'), headers: {'Referer': 'https://origem.test/'}, desc: '1080p • MP4 • x264');
+      final url = await relay.mediaUrl(s, tvHost: '127.0.0.1');
+      expect(url, endsWith('/video.mp4'));
+      final res = await http.get(Uri.parse(url), headers: {'Range': 'bytes=0-9'});
+      expect(res.headers['content-type'], 'video/mp4');
     });
 
     test('HLS: reescreve a playlist e os pedaços passam pela ponte', () async {
@@ -319,6 +357,70 @@ void main() {
 
       await tv.seek(const Duration(hours: 1, minutes: 2, seconds: 3));
       expect(bodies['Seek'], contains('<Target>1:02:03</Target>'));
+    });
+
+    test('pergunta à TV os formatos e usa o nome que ela usa', () async {
+      // Lista no estilo LG webOS: MKV como video/x-mkv.
+      const lgSink =
+          'http-get:*:video/mp4:DLNA.ORG_PN=AVC_MP4_MP_HD_AAC;DLNA.ORG_OP=01,http-get:*:video/x-mkv:*,'
+          'http-get:*:video/mpeg:*,http-get:*:audio/mpeg:*,http-get:*:image/jpeg:*';
+      expect(parseSinkMimes(lgSink), containsAll(['video/mp4', 'video/x-mkv', 'video/mpeg']));
+      expect(pickMime('mkv', parseSinkMimes(lgSink)), 'video/x-mkv');
+      expect(pickMime('mp4', parseSinkMimes(lgSink)), 'video/mp4');
+      // TV que não toca MKV: null (o app pula para outra versão).
+      expect(pickMime('mkv', {'video/mp4', 'video/mpeg'}), isNull);
+      // TV que não disse nada: o nome comum.
+      expect(pickMime('mkv', const {}), 'video/x-matroska');
+
+      var calls = 0;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((req) async {
+        calls++;
+        expect(req.headers.value('soapaction'), contains('ConnectionManager:1#GetProtocolInfo'));
+        req.response.write(
+          '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>'
+          '<u:GetProtocolInfoResponse><Source></Source><Sink>$lgSink</Sink></u:GetProtocolInfoResponse>'
+          '</s:Body></s:Envelope>',
+        );
+        await req.response.close();
+      });
+      addTearDown(() => server.close(force: true));
+      final lg = DlnaReceiver(
+        CastDevice(
+          id: 'lg',
+          name: 'LG',
+          kind: CastKind.dlna,
+          host: '127.0.0.1',
+          port: server.port,
+          avTransportUrl: 'http://127.0.0.1:${server.port}/av',
+          connectionManagerUrl: 'http://127.0.0.1:${server.port}/cm',
+        ),
+      );
+      expect(await lg.mimeFor('mkv'), 'video/x-mkv');
+      expect(await lg.mimeFor('mp4'), 'video/mp4');
+      expect(calls, 1); // pergunta uma vez só
+      expect(
+        didl(const CastMedia(url: 'http://x/v', container: 'mkv', title: 'T', mimeOverride: 'video/x-mkv')),
+        contains('http-get:*:video/x-mkv:'),
+      );
+    });
+
+    test('ponte usa o nome que a TV aceita', () async {
+      final relay = CastRelay(bindAddress: InternetAddress.loopbackIPv4);
+      addTearDown(relay.stop);
+      final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      upstream.listen((req) async {
+        req.response.headers.contentType = ContentType.parse('video/x-matroska');
+        req.response.add([1, 2, 3]);
+        await req.response.close();
+      });
+      addTearDown(() => upstream.close(force: true));
+      final url = await relay.mediaUrl(
+        source('http://127.0.0.1:${upstream.port}/f.mkv'),
+        tvHost: '127.0.0.1',
+        mime: 'video/x-mkv',
+      );
+      expect((await http.get(Uri.parse(url))).headers['content-type'], 'video/x-mkv');
     });
 
     test('tempo DLNA', () {

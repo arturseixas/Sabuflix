@@ -58,10 +58,16 @@ class CastRelay {
   }
 
   /// Link do vídeo pela ponte. [captionUrl] vai no cabeçalho que as Samsung leem.
-  Future<String> mediaUrl(StreamSource source, {required String tvHost, String? captionUrl}) async {
+  Future<String> mediaUrl(StreamSource source, {required String tvHost, String? captionUrl, String? mime}) async {
     await _ensure();
     final token = _token();
-    _media[token] = _Media(Uri.parse(source.url), {'User-Agent': _agent, ...source.headers}, captionUrl);
+    _media[token] = _Media(
+      Uri.parse(source.url),
+      {'User-Agent': _agent, ...source.headers},
+      captionUrl,
+      _mimeFor(containerOf(source)),
+      forcedMime: mime,
+    );
     final host = await _hostFor(tvHost);
     final base = 'http://$host:${_server!.port}';
     if (source.isHls) return '$base/h/$token/index.m3u8';
@@ -104,7 +110,7 @@ class CastRelay {
         final target = seg[2] == 'index.m3u8' ? m.url : Uri.tryParse(req.uri.queryParameters['u'] ?? '');
         if (target == null) return await _notFound(res);
         if (seg[2] == 'index.m3u8' || seg[2] == 'p') return await _playlist(req, seg[1], target, m);
-        return await _proxy(req, target, m);
+        return await _proxy(req, target, m, fallbackMime: 'video/mp2t'); // pedaço HLS
       }
       await _notFound(res);
     } catch (_) {
@@ -136,39 +142,69 @@ class CastRelay {
   }
 
   /// Repassa o vídeo (ou um pedaço HLS) da fonte para a TV, com Range.
-  Future<void> _proxy(HttpRequest req, Uri target, _Media m) async {
-    final up = await _upstream.openUrl(req.method == 'HEAD' ? 'HEAD' : 'GET', target);
+  ///
+  /// HEAD (a TV perguntando tipo e tamanho antes de tocar) vira um GET de 1 byte
+  /// na fonte: links assinados (Cloudflare R2/S3) valem só para GET e recusariam
+  /// o HEAD — e a TV entenderia que o arquivo não existe.
+  Future<void> _proxy(HttpRequest req, Uri target, _Media m, {String? fallbackMime}) async {
+    final head = req.method == 'HEAD';
+    final up = await _upstream.openUrl('GET', target);
     m.headers.forEach(up.headers.set);
     final range = req.headers.value(HttpHeaders.rangeHeader);
-    if (range != null) up.headers.set(HttpHeaders.rangeHeader, range);
+    if (head) {
+      up.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
+    } else if (range != null) {
+      up.headers.set(HttpHeaders.rangeHeader, range);
+    }
     final upRes = await up.close();
 
     final res = req.response;
-    res.statusCode = upRes.statusCode;
-    for (final h in const [
-      HttpHeaders.contentLengthHeader,
-      HttpHeaders.contentRangeHeader,
-      HttpHeaders.acceptRangesHeader,
-      HttpHeaders.lastModifiedHeader,
-    ]) {
-      final v = upRes.headers.value(h);
-      if (v != null) res.headers.set(h, v);
+    final total = _totalSize(upRes);
+    if (head && (upRes.statusCode == 200 || upRes.statusCode == 206)) {
+      // Responde como se fosse o arquivo inteiro.
+      res.statusCode = HttpStatus.ok;
+      if (total != null) res.headers.contentLength = total;
+    } else {
+      res.statusCode = upRes.statusCode;
+      for (final h in const [
+        HttpHeaders.contentLengthHeader,
+        HttpHeaders.contentRangeHeader,
+        HttpHeaders.lastModifiedHeader,
+      ]) {
+        final v = upRes.headers.value(h);
+        if (v != null) res.headers.set(h, v);
+      }
     }
     res.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
-    res.headers.set(HttpHeaders.contentTypeHeader, _mime(target, upRes.headers.contentType?.mimeType));
+    res.headers.set(
+      HttpHeaders.contentTypeHeader,
+      // O nome exato que a TV aceita (DLNA) vale para o vídeo; os pedaços HLS seguem o próprio tipo.
+      (fallbackMime == null ? m.forcedMime : null) ??
+          _mime(target, upRes.headers.contentType?.mimeType, fallbackMime ?? m.mime),
+    );
     // DLNA: as TVs Samsung/LG querem estes para tocar e avançar.
     res.headers
       ..set('transferMode.dlna.org', 'Streaming')
       ..set('contentFeatures.dlna.org', 'DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000');
     if (m.captionUrl != null) res.headers.set('CaptionInfo.sec', m.captionUrl!);
-    if (req.method == 'HEAD') {
-      await upRes.drain<void>();
+    if (head) {
+      unawaited(upRes.drain<void>().catchError((_) {}));
       await res.close();
       return;
     }
     try {
       await upRes.pipe(res); // a TV fecha a conexão ao avançar: tudo bem
     } catch (_) {}
+  }
+
+  /// Tamanho total do arquivo: do Content-Range ("bytes 0-0/12345") ou do Content-Length.
+  static int? _totalSize(HttpClientResponse r) {
+    final range = r.headers.value(HttpHeaders.contentRangeHeader);
+    if (range != null) {
+      final total = int.tryParse(range.split('/').last.trim());
+      if (total != null) return total;
+    }
+    return r.contentLength >= 0 && r.statusCode == 200 ? r.contentLength : null;
   }
 
   /// Baixa a playlist HLS e reescreve cada endereço para passar pela ponte.
@@ -200,26 +236,41 @@ class CastRelay {
     await res.close();
   }
 
-  static String _mime(Uri target, String? upstream) {
+  /// Tipo do vídeo para a TV: pela extensão; senão o que a fonte diz, se for
+  /// de vídeo; senão o que sabemos da fonte (MP4/MKV pelo nome). Errar o tipo
+  /// faz a LG dizer "arquivo não reconhecido".
+  static String _mime(Uri target, String? upstream, String fallback) {
     final path = target.path.toLowerCase();
     if (path.endsWith('.m3u8')) return 'application/vnd.apple.mpegurl';
     if (path.endsWith('.ts')) return 'video/mp2t';
     if (path.endsWith('.mkv')) return 'video/x-matroska';
     if (path.endsWith('.mp4') || path.endsWith('.m4v')) return 'video/mp4';
     if (path.endsWith('.webm')) return 'video/webm';
-    if (upstream != null && upstream != 'application/octet-stream' && upstream != 'binary/octet-stream') {
-      return upstream;
-    }
-    return 'video/x-matroska';
+    if (path.endsWith('.avi')) return 'video/x-msvideo';
+    if (upstream != null && (upstream.startsWith('video/') || upstream.contains('mpegurl'))) return upstream;
+    return fallback;
   }
 }
 
 class _Media {
-  _Media(this.url, this.headers, this.captionUrl);
+  _Media(this.url, this.headers, this.captionUrl, this.mime, {this.forcedMime});
   final Uri url;
   final Map<String, String> headers;
   final String? captionUrl;
+
+  /// Tipo deduzido da fonte, para quando o servidor não diz.
+  final String mime;
+
+  /// Tipo com o nome exato que a TV aceita (DLNA): sempre ele, para bater com o DIDL.
+  final String? forcedMime;
 }
+
+String _mimeFor(String container) => switch (container) {
+  'mp4' => 'video/mp4',
+  'm3u8' => 'application/vnd.apple.mpegurl',
+  'webm' => 'video/webm',
+  _ => 'video/x-matroska',
+};
 
 /// "mkv", "mp4" ou "m3u8", pelo link ou pelo nome do arquivo.
 String containerOf(StreamSource s) {

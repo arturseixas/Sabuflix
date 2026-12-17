@@ -410,7 +410,7 @@ class StreamSource {
         if (_dtsAudio) s -= 20; // Roku não decodifica DTS
         if (tenBit) s -= 5;
       case TvTarget.dlna:
-        if (isHls) s -= 50; // HLS por DLNA quase nunca funciona
+        if (isAdaptive) s -= 300; // HLS/DASH por DLNA: as TVs não tocam ("arquivo não reconhecido")
         if (_dtsAudio) s -= 25; // Samsung e LG novas tiraram o DTS
     }
     if (headers.isNotEmpty) s -= 5; // precisa da ponte no celular

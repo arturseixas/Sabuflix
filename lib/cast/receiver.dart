@@ -11,6 +11,7 @@ class CastMedia {
     this.vttUrl,
     this.srtUrl,
     this.start = Duration.zero,
+    this.mimeOverride,
   });
 
   final String url;
@@ -26,7 +27,12 @@ class CastMedia {
   final String? srtUrl;
   final Duration start;
 
-  String get mime => switch (container) {
+  /// Tipo com o nome exato que a TV declarou aceitar (DLNA).
+  final String? mimeOverride;
+
+  String get mime => mimeOverride ?? standardMime(container);
+
+  static String standardMime(String container) => switch (container) {
     'mp4' => 'video/mp4',
     'm3u8' => 'application/x-mpegurl',
     'webm' => 'video/webm',
@@ -65,6 +71,10 @@ abstract class CastReceiver {
 
   /// Pode começar do ponto onde a pessoa parou.
   bool get canStartAt => canSeek;
+
+  /// Nome do tipo que esta TV aceita para [container] ("mkv", "mp4"...), ou null
+  /// se ela não toca esse formato. Por padrão, o nome comum.
+  Future<String?> mimeFor(String container) async => CastMedia.standardMime(container);
 
   /// Manda o vídeo e começa a tocar. Lança [CastException] se a TV recusar.
   Future<void> load(CastMedia media);

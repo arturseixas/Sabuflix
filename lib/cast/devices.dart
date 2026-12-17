@@ -31,6 +31,7 @@ class CastDevice {
     this.model,
     this.avTransportUrl,
     this.renderingControlUrl,
+    this.connectionManagerUrl,
   });
 
   final String id;
@@ -46,6 +47,9 @@ class CastDevice {
 
   /// DLNA: endereço SOAP do RenderingControl (volume).
   final String? renderingControlUrl;
+
+  /// DLNA: endereço SOAP do ConnectionManager (lista de formatos que a TV toca).
+  final String? connectionManagerUrl;
 
   String get brand {
     final m = '${manufacturer ?? ''} $name'.toLowerCase();
@@ -136,6 +140,7 @@ CastDevice? parseDescription(String xml, String location, {required bool roku}) 
     model: model,
     avTransportUrl: av,
     renderingControlUrl: controlFor('RenderingControl'),
+    connectionManagerUrl: controlFor('ConnectionManager'),
   );
 }
 
