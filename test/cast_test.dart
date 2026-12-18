@@ -523,6 +523,86 @@ void main() {
       await cast.close();
     });
 
+    test('várias legendas na carga, troca de legenda e de áudio na hora', () async {
+      final payload = ChromecastReceiver.loadPayload(
+        const CastMedia(
+          url: 'http://x/v.mp4',
+          container: 'mp4',
+          title: 'T',
+          textTracks: [
+            CastTrack(id: 1, name: 'Português (Brasil)', language: 'pt-BR', url: 'http://x/1.vtt'),
+            CastTrack(id: 2, name: 'English', language: 'en', url: 'http://x/2.vtt'),
+          ],
+          activeTextTrack: 2,
+        ),
+      );
+      expect((payload['media'] as Map)['tracks'], hasLength(2));
+      expect(payload['activeTrackIds'], [2]);
+
+      final toTv = StreamController<List<int>>();
+      final fromTv = StreamController<List<int>>();
+      final sent = <Map<String, dynamic>>[];
+      toTv.stream.transform(CastFramer()).listen((m) {
+        final j = m.json;
+        sent.add(j);
+        Map<String, dynamic>? reply;
+        if (j['type'] == 'LAUNCH') {
+          reply = {
+            'type': 'RECEIVER_STATUS',
+            'requestId': j['requestId'],
+            'status': {
+              'applications': [
+                {'appId': 'CC1AD845', 'transportId': 't', 'sessionId': 's'},
+              ],
+            },
+          };
+        } else if (j['type'] == 'LOAD' || j['type'] == 'EDIT_TRACKS_INFO') {
+          reply = {
+            'type': 'MEDIA_STATUS',
+            'requestId': j['requestId'],
+            'status': [
+              {
+                'mediaSessionId': 3,
+                'playerState': 'PLAYING',
+                'activeTrackIds': j['activeTrackIds'] ?? [1, 10],
+                'media': {
+                  'tracks': [
+                    {'trackId': 1, 'type': 'TEXT'},
+                    {'trackId': 10, 'type': 'AUDIO', 'name': 'English', 'language': 'en'},
+                    {'trackId': 11, 'type': 'AUDIO', 'name': 'Português', 'language': 'pt'},
+                  ],
+                },
+              },
+            ],
+          };
+        }
+        if (reply != null) {
+          fromTv.add(
+            CastMessage(
+              source: m.destination,
+              destination: m.source,
+              namespace: m.namespace,
+              payload: jsonEncode(reply),
+            ).encode(),
+          );
+        }
+      });
+      final cast = ChromecastReceiver(
+        const CastDevice(id: 'c', name: 'TV', kind: CastKind.chromecast, host: 'x', port: 8009),
+        connector: () async => (fromTv.stream, toTv.sink, () async {}),
+      );
+      await cast.load(const CastMedia(url: 'http://x/v.m3u8', container: 'm3u8', title: 'T'));
+      expect(cast.audioTracks.map((a) => a.name), ['English', 'Português']);
+      expect(cast.activeAudioTrack, 10);
+      await cast.setAudioTrack(11);
+      expect(sent.last['type'], 'EDIT_TRACKS_INFO');
+      expect(sent.last['activeTrackIds'], [11, 1]); // mantém a legenda ligada
+      expect(cast.activeAudioTrack, 11);
+      await cast.setTextTrack(null);
+      expect(sent.last['activeTrackIds'], [11]);
+      await cast.close();
+    });
+
     test('TV que não abre o vídeo vira erro claro', () async {
       final toTv = StreamController<List<int>>();
       final fromTv = StreamController<List<int>>();

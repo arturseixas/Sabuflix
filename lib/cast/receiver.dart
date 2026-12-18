@@ -12,6 +12,8 @@ class CastMedia {
     this.srtUrl,
     this.start = Duration.zero,
     this.mimeOverride,
+    this.textTracks = const [],
+    this.activeTextTrack,
   });
 
   final String url;
@@ -30,6 +32,12 @@ class CastMedia {
   /// Tipo com o nome exato que a TV declarou aceitar (DLNA).
   final String? mimeOverride;
 
+  /// Legendas para a TV poder trocar na hora (Google Cast). Vazio: só [vttUrl].
+  final List<CastTrack> textTracks;
+
+  /// Qual de [textTracks] começa ligada (null: nenhuma).
+  final int? activeTextTrack;
+
   String get mime => mimeOverride ?? standardMime(container);
 
   static String standardMime(String container) => switch (container) {
@@ -38,6 +46,17 @@ class CastMedia {
     'webm' => 'video/webm',
     _ => 'video/x-matroska',
   };
+}
+
+/// Faixa de legenda ou de áudio na TV.
+class CastTrack {
+  const CastTrack({required this.id, required this.name, this.language, this.url});
+  final int id;
+  final String name;
+  final String? language;
+
+  /// Legenda: endereço do arquivo (WebVTT).
+  final String? url;
 }
 
 enum CastState { idle, loading, playing, paused, ended, error }
@@ -75,6 +94,16 @@ abstract class CastReceiver {
   /// Nome do tipo que esta TV aceita para [container] ("mkv", "mp4"...), ou null
   /// se ela não toca esse formato. Por padrão, o nome comum.
   Future<String?> mimeFor(String container) async => CastMedia.standardMime(container);
+
+  /// Troca a legenda sem recarregar o vídeo (Google Cast). As outras TVs
+  /// recarregam do mesmo ponto com a legenda nova.
+  bool get liveSubtitleSwitch => false;
+  Future<void> setTextTrack(int? id) async {}
+
+  /// Faixas de áudio que a TV expõe (Google Cast com HLS de vários áudios).
+  List<CastTrack> get audioTracks => const [];
+  int? get activeAudioTrack => null;
+  Future<void> setAudioTrack(int id) async {}
 
   /// Manda o vídeo e começa a tocar. Lança [CastException] se a TV recusar.
   Future<void> load(CastMedia media);

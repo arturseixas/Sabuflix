@@ -27,8 +27,15 @@ class FakeTv extends CastReceiver {
     this.reject = const {},
     this.rejectAll,
     this.formats = const {'mkv', 'mp4', 'm3u8'},
+    this.live = false,
   });
   final Set<String> formats;
+  final bool live;
+  final textSwitches = <int?>[];
+  @override
+  bool get liveSubtitleSwitch => live;
+  @override
+  Future<void> setTextTrack(int? id) async => textSwitches.add(id);
   @override
   Future<String?> mimeFor(String container) async =>
       formats.contains(container) ? CastMedia.standardMime(container) : null;
@@ -267,6 +274,100 @@ void main() {
     expect(fake.loads.single.container, 'mp4');
     expect(fake.loads.single.mime, 'video/mp4');
     await c.stop();
+  });
+
+  group('trocar na TV', () {
+    Playback twoSubs(List<Map<String, dynamic>> streams) => Playback(
+      client: AddonClient(
+        addons: const [orig, subsAddon],
+        client: MockClient((req) async {
+          if (req.url.path.endsWith('manifest.json')) return http.Response('{}', 404);
+          if (req.url.host == 'subs.test' && req.url.path.contains('/subtitles/')) {
+            return http.Response(
+              jsonEncode({
+                'subtitles': [
+                  {
+                    'url': 'https://subs.test/a.vtt',
+                    'lang_code': 'pt-br',
+                    'lang': 'Portuguese (BR)',
+                    'title': 'Filme.1080p.BluRay.x264',
+                  },
+                  {
+                    'url': 'https://subs.test/b.vtt',
+                    'lang_code': 'pt-br',
+                    'lang': 'Portuguese (BR)',
+                    'title': 'Filme.720p.WEB',
+                  },
+                  {'url': 'https://subs.test/c.vtt', 'lang': 'eng', 'title': 'Filme.1080p.BluRay.x264'},
+                ],
+              }),
+              200,
+              headers: _json,
+            );
+          }
+          if (req.url.path.contains('/stream/')) {
+            return http.Response(jsonEncode({'streams': streams}), 200, headers: _json);
+          }
+          return http.Response('xx', 206, headers: {'content-type': 'video/mp4'});
+        }),
+      ),
+    );
+    final two = [
+      {'name': 'A 1080p', 'description': 'Filme.1080p.BluRay.x264 MP4 2 GB', 'url': 'https://cdn.test/a.mp4'},
+      {'name': 'B 720p', 'description': 'MP4 1 GB', 'url': 'https://cdn.test/b.mp4'},
+    ];
+
+    test('Google TV: todas as legendas vão na carga; trocar é na hora, sem recarregar', () async {
+      final fake = FakeTv(tv(CastKind.chromecast), live: true);
+      final c = CastController(
+        receiverFactory: (_) => fake,
+        relay: relay,
+        playback: twoSubs(two),
+        pollEvery: const Duration(milliseconds: 30),
+      );
+      await c.start(tv(CastKind.chromecast), meta);
+      await settle(c);
+      final load = fake.loads.single;
+      expect(load.textTracks.map((t) => t.name), ['Português (Brasil)', 'Português (Brasil)', 'English']);
+      expect(load.activeTextTrack, 1);
+      expect(c.subtitle!.url, 'https://subs.test/a.vtt'); // a do mesmo lançamento
+      expect(c.subtitleChoices, hasLength(3));
+
+      await c.selectSubtitle(c.subtitleChoices[2]);
+      expect(fake.textSwitches, [3]);
+      await c.selectSubtitle(null);
+      expect(fake.textSwitches, [3, null]);
+      expect(fake.loads, hasLength(1)); // nada recarregou
+      await c.stop();
+    });
+
+    test('LG/Samsung: trocar legenda reenvia do mesmo ponto; trocar versão também', () async {
+      final fake = FakeTv(tv(CastKind.dlna))
+        ..next = const CastStatus(CastState.playing, position: Duration(minutes: 7), duration: Duration(hours: 2));
+      final c = CastController(
+        receiverFactory: (_) => fake,
+        relay: relay,
+        playback: twoSubs(two),
+        pollEvery: const Duration(milliseconds: 30),
+      );
+      await c.start(tv(CastKind.dlna), meta);
+      await settle(c);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(fake.loads.single.srtUrl, isNotNull);
+
+      await c.selectSubtitle(c.subtitleChoices.last); // inglês
+      await settle(c);
+      expect(fake.loads, hasLength(2));
+      expect(fake.loads.last.start, const Duration(minutes: 7));
+      expect(c.subtitle!.lang, 'eng');
+
+      c.selectVersion(1);
+      await settle(c);
+      expect(fake.loads.last.url, isNot(fake.loads.first.url));
+      expect(fake.loads.last.start, const Duration(minutes: 7));
+      expect(c.currentVersion, 1);
+      await c.stop();
+    });
   });
 
   test('DLNA nunca recebe HLS', () {

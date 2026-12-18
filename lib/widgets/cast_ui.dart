@@ -5,6 +5,9 @@ import '../cast/devices.dart';
 import '../cast/session.dart';
 import '../core/theme.dart';
 import '../data/models.dart';
+import '../data/streams.dart';
+import '../data/subtitles.dart';
+import 'external_ui.dart';
 import 'common.dart';
 
 /// Escolhe a TV e começa a transmitir. Retorna true se começou.
@@ -367,7 +370,47 @@ class _CastScreenState extends State<CastScreen> {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 26),
+                        const SizedBox(height: 22),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _SmallAction(
+                                icon: Icons.subtitles_outlined,
+                                label: 'Áudio e legenda',
+                                onTap: busy || c.phase == CastPhase.failed
+                                    ? null
+                                    : () => _openSheet(context, const _CastTracksSheet()),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _SmallAction(
+                                icon: Icons.tune_rounded,
+                                label: 'Versão',
+                                onTap: c.versions.isEmpty
+                                    ? null
+                                    : () => _openSheet(context, const _CastVersionsSheet()),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _SmallAction(
+                                icon: Icons.open_in_new_rounded,
+                                label: 'Web Video Caster',
+                                onTap: c.source == null
+                                    ? null
+                                    : () => showExternalActions(
+                                        context,
+                                        source: c.source!,
+                                        meta: meta,
+                                        episode: e,
+                                        subtitles: c.subtitleChoices,
+                                      ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
                         SxButton(
                           label: 'Parar na TV',
                           icon: Icons.stop_rounded,
@@ -471,4 +514,217 @@ class CastMiniBar extends StatelessWidget {
       );
     },
   );
+}
+
+Future<void> _openSheet(BuildContext context, Widget sheet) => showModalBottomSheet<void>(
+  context: context,
+  isScrollControlled: true,
+  useSafeArea: true,
+  backgroundColor: Sx.glassStrong,
+  shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+  constraints: const BoxConstraints(maxWidth: 640),
+  builder: (_) => sheet,
+);
+
+class _SmallAction extends StatelessWidget {
+  const _SmallAction({required this.icon, required this.label, required this.onTap});
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Opacity(
+    opacity: onTap == null ? 0.4 : 1,
+    child: Material(
+      color: const Color(0x0DFFFFFF),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: const BorderSide(color: Sx.strong),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+          child: Column(
+            children: [
+              Icon(icon, size: 20, color: Sx.textPrimary),
+              const SizedBox(height: 5),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: Sx.ui(size: 11, weight: FontWeight.w500),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _SheetOption extends StatelessWidget {
+  const _SheetOption({required this.label, required this.selected, required this.onTap, this.detail});
+  final String label;
+  final String? detail;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+    onTap: onTap,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 11),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 28,
+            child: selected ? const Icon(Icons.check_rounded, size: 18, color: Sx.textPrimary) : null,
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: Sx.ui(
+                    size: 13.5,
+                    weight: selected ? FontWeight.w600 : FontWeight.w400,
+                    color: selected ? Sx.textPrimary : Sx.textSecondary,
+                  ),
+                ),
+                if (detail != null)
+                  Text(
+                    detail!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Sx.ui(size: 11.5, color: Sx.textMuted, weight: FontWeight.w400),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+Widget _sheetTitle(String t) => Padding(
+  padding: const EdgeInsets.fromLTRB(22, 18, 22, 6),
+  child: Text(t, style: Sx.eyebrow()),
+);
+
+Widget _sheetNote(String t) => Padding(
+  padding: const EdgeInsets.fromLTRB(22, 4, 22, 10),
+  child: Text(t, style: Sx.prose(size: 12.5, color: Sx.textMuted, height: 1.45)),
+);
+
+/// Legenda e áudio da TV.
+class _CastTracksSheet extends StatelessWidget {
+  const _CastTracksSheet();
+
+  static String _subLabel(SubtitleSource s, int n) => switch (s.lang) {
+    'pob' => 'Português (Brasil) · $n',
+    'por' => 'Português (Portugal)',
+    _ => 'Inglês',
+  };
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: CastController.instance,
+    builder: (context, _) {
+      final c = CastController.instance;
+      final rx = c.receiver;
+      final src = c.source;
+      final choices = c.subtitleChoices;
+      final audio = c.audioTracks;
+      var n = 0;
+      return ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.8),
+        child: ListView(
+          shrinkWrap: true,
+          padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 14),
+          children: [
+            _sheetTitle('LEGENDA'),
+            if (rx == null || !rx.canSubtitle)
+              _sheetNote(
+                'Esta TV não recebe legenda pelo celular. Para ver com legenda, use o Web Video Caster '
+                '(botão na tela anterior).',
+              )
+            else ...[
+              _SheetOption(
+                label: 'Desligada',
+                selected: c.subtitlesOff || c.subtitle == null,
+                onTap: () => c.selectSubtitle(null),
+              ),
+              for (final s in choices)
+                _SheetOption(
+                  label: _subLabel(s, s.lang == 'pob' ? ++n : 0),
+                  detail: [
+                    if (src != null && releaseMatch(s, src) >= 2) 'mesmo lançamento do vídeo',
+                    ?s.release,
+                  ].join(' · '),
+                  selected: !c.subtitlesOff && c.subtitle?.url == s.url,
+                  onTap: () => c.selectSubtitle(s),
+                ),
+              if (!rx.liveSubtitleSwitch)
+                _sheetNote('Ao trocar, a TV recebe o vídeo de novo, do mesmo ponto (leva alguns segundos).'),
+            ],
+            _sheetTitle('ÁUDIO'),
+            if (audio.isEmpty)
+              _sheetNote(
+                'A TV toca o áudio principal do arquivo e não deixa escolher outro de fora. '
+                'Para outro idioma, troque a versão (ex.: uma "Dublado" ou "Original").',
+              )
+            else
+              for (final a in audio)
+                _SheetOption(
+                  label: a.name,
+                  detail: a.language,
+                  selected: c.activeAudioTrack == a.id,
+                  onTap: () => c.selectAudio(a.id),
+                ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// Versões para a TV: troca do mesmo ponto.
+class _CastVersionsSheet extends StatelessWidget {
+  const _CastVersionsSheet();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = CastController.instance;
+    final canResume = c.receiver?.canStartAt ?? false;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.8),
+      child: ListView(
+        shrinkWrap: true,
+        padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 14),
+        children: [
+          _sheetTitle('VERSÃO'),
+          _sheetNote(
+            canResume
+                ? 'A TV recebe a versão escolhida do mesmo ponto.'
+                : 'Esta TV recomeça o vídeo do início ao trocar de versão.',
+          ),
+          for (final (i, s) in c.versions.indexed)
+            _SheetOption(
+              label: '${s.qualityLabel} · ${s.audioLabel}',
+              detail: s.detailLabel.isEmpty ? null : s.detailLabel,
+              selected: i == c.currentVersion,
+              onTap: () {
+                Navigator.of(context).pop();
+                if (i != c.currentVersion) c.selectVersion(i);
+              },
+            ),
+        ],
+      ),
+    );
+  }
 }

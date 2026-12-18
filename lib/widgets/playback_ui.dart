@@ -2,8 +2,10 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme.dart';
+import '../data/models.dart';
 import '../data/playback.dart';
 import '../data/streams.dart';
+import 'external_ui.dart';
 
 /// Nome do idioma em português a partir do código da faixa ("por", "eng", "hin"...).
 String languageName(String? code) {
@@ -113,6 +115,8 @@ Future<VersionChoice?> showVersionsSheet(
   required String videoId,
   bool indianTitle = false,
   String? currentUrl,
+  MetaPreview? meta,
+  Episode? episode,
 }) {
   return showModalBottomSheet<VersionChoice>(
     context: context,
@@ -121,12 +125,28 @@ Future<VersionChoice?> showVersionsSheet(
     backgroundColor: Sx.glassStrong,
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
     constraints: const BoxConstraints(maxWidth: 640),
-    builder: (_) => _VersionsSheet(type: type, videoId: videoId, indianTitle: indianTitle, currentUrl: currentUrl),
+    builder: (_) => _VersionsSheet(
+      type: type,
+      videoId: videoId,
+      indianTitle: indianTitle,
+      currentUrl: currentUrl,
+      meta: meta,
+      episode: episode,
+    ),
   );
 }
 
 class _VersionsSheet extends StatefulWidget {
-  const _VersionsSheet({required this.type, required this.videoId, required this.indianTitle, this.currentUrl});
+  const _VersionsSheet({
+    required this.type,
+    required this.videoId,
+    required this.indianTitle,
+    this.currentUrl,
+    this.meta,
+    this.episode,
+  });
+  final MetaPreview? meta;
+  final Episode? episode;
   final String type;
   final String videoId;
   final bool indianTitle;
@@ -211,6 +231,11 @@ class _VersionsSheetState extends State<_VersionsSheet> {
                         subtitle: [s.audioLabel, if (s.detailLabel.isNotEmpty) s.detailLabel].join(' · '),
                         selected: widget.currentUrl == s.url,
                         onTap: () => _pick(s),
+                        // Web Video Caster / copiar link desta versão.
+                        onMore: widget.meta == null
+                            ? null
+                            : () =>
+                                  showExternalActions(context, source: s, meta: widget.meta!, episode: widget.episode),
                       ),
                   ],
                 );
@@ -230,12 +255,14 @@ class _VersionTile extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.icon,
+    this.onMore,
   });
   final String title;
   final String subtitle;
   final bool selected;
   final IconData? icon;
   final VoidCallback onTap;
+  final VoidCallback? onMore;
 
   @override
   Widget build(BuildContext context) => InkWell(
@@ -270,6 +297,12 @@ class _VersionTile extends StatelessWidget {
             size: 20,
             color: selected ? Sx.textPrimary : Sx.textMuted,
           ),
+          if (onMore != null)
+            IconButton(
+              tooltip: 'Web Video Caster ou copiar link',
+              onPressed: onMore,
+              icon: const Icon(Icons.more_vert_rounded, size: 20, color: Sx.textSecondary),
+            ),
         ],
       ),
     ),

@@ -224,10 +224,61 @@ class ChromecastReceiver extends CastReceiver {
     if (id is int && id != 0) _waiting.remove(id)?.complete(j);
   }
 
+  final _audio = <CastTrack>[];
+  final _textIds = <int>{};
+  List<int> _active = const [];
+
+  @override
+  bool get liveSubtitleSwitch => true;
+
+  @override
+  List<CastTrack> get audioTracks => List.unmodifiable(_audio);
+
+  @override
+  int? get activeAudioTrack => _active.where((id) => _audio.any((a) => a.id == id)).firstOrNull;
+
+  @override
+  Future<void> setTextTrack(int? id) async {
+    final audio = activeAudioTrack;
+    await _media('EDIT_TRACKS_INFO', {
+      'activeTrackIds': [?id, ?audio],
+    });
+  }
+
+  @override
+  Future<void> setAudioTrack(int id) async {
+    final text = _active.where(_textIds.contains).firstOrNull;
+    await _media('EDIT_TRACKS_INFO', {
+      'activeTrackIds': [id, ?text],
+    });
+  }
+
   void _applyMediaStatus(Map s) {
     final session = s['mediaSessionId'];
     if (session is int) _mediaSession = session;
+    final active = s['activeTrackIds'];
+    if (active is List) _active = active.whereType<int>().toList();
     final media = s['media'];
+    final tracks = media is Map ? media['tracks'] : null;
+    if (tracks is List) {
+      _audio
+        ..clear()
+        ..addAll([
+          for (final t in tracks.whereType<Map>())
+            if (t['type'] == 'AUDIO' && t['trackId'] is int)
+              CastTrack(
+                id: t['trackId'] as int,
+                name: (t['name'] as String?) ?? (t['language'] as String?) ?? 'Áudio ${t['trackId']}',
+                language: t['language'] as String?,
+              ),
+        ]);
+      _textIds
+        ..clear()
+        ..addAll([
+          for (final t in tracks.whereType<Map>())
+            if (t['type'] == 'TEXT' && t['trackId'] is int) t['trackId'] as int,
+        ]);
+    }
     final duration = media is Map && media['duration'] is num ? media['duration'] as num : null;
     final state = switch (s['playerState']) {
       'PLAYING' => CastState.playing,
@@ -271,7 +322,10 @@ class ChromecastReceiver extends CastReceiver {
     'sessionId': ?sessionId,
     'autoplay': true,
     'currentTime': media.start.inMilliseconds / 1000,
-    if (media.vttUrl != null) 'activeTrackIds': [1],
+    if (media.textTracks.isNotEmpty)
+      'activeTrackIds': [?media.activeTextTrack]
+    else if (media.vttUrl != null)
+      'activeTrackIds': [1],
     'media': {
       'contentId': media.url,
       'contentUrl': media.url,
@@ -286,7 +340,20 @@ class ChromecastReceiver extends CastReceiver {
             {'url': media.image},
           ],
       },
-      if (media.vttUrl != null)
+      if (media.textTracks.isNotEmpty)
+        'tracks': [
+          for (final t in media.textTracks)
+            {
+              'trackId': t.id,
+              'type': 'TEXT',
+              'subtype': 'SUBTITLES',
+              'trackContentId': t.url,
+              'trackContentType': 'text/vtt',
+              'name': t.name,
+              'language': ?t.language,
+            },
+        ]
+      else if (media.vttUrl != null)
         'tracks': [
           {
             'trackId': 1,

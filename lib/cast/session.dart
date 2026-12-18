@@ -72,6 +72,13 @@ class CastController extends ChangeNotifier {
   bool relayed = false;
   SubtitleSource? subtitle;
 
+  /// Legenda desligada pela pessoa / escolhida na mão (null: automática).
+  bool subtitlesOff = false;
+  SubtitleSource? _chosenSub;
+
+  /// Legenda (endereço) → faixa na TV, para trocar na hora no Google Cast.
+  final _trackIds = <String, int>{};
+
   PlaybackPlan? _plan;
   int _index = 0;
   int _generation = 0;
@@ -99,6 +106,8 @@ class CastController extends ChangeNotifier {
     phase = CastPhase.connecting;
     message = null;
     tried.clear();
+    subtitlesOff = false;
+    _chosenSub = null;
     status = const CastStatus(CastState.idle);
     _started = false;
     notifyListeners();
@@ -145,17 +154,65 @@ class CastController extends ChangeNotifier {
   }
 
   /// Link para a TV (direto ou pela ponte) e a legenda, se a TV aceitar.
+  /// Legendas para escolher: até 4 em pt-BR, 1 em pt-PT e 1 em inglês, as do
+  /// mesmo lançamento do vídeo primeiro.
+  List<SubtitleSource> choicesFor(StreamSource s) {
+    final plan = _plan;
+    if (plan == null) return const [];
+    final all = sortSubtitles([...s.subtitles, ...plan.subtitles]);
+    final out = <SubtitleSource>[];
+    for (final (lang, n) in const [('pob', 4), ('por', 1), ('eng', 1)]) {
+      final group = all.where((x) => x.lang == lang).toList()
+        ..sort((a, b) => releaseMatch(b, s).compareTo(releaseMatch(a, s)));
+      out.addAll(group.take(n));
+    }
+    return out;
+  }
+
+  List<SubtitleSource> get subtitleChoices => source == null ? const [] : choicesFor(source!);
+
   Future<CastMedia> _prepare(StreamSource s, CastReceiver rx, CastDevice tv, PlaybackPlan plan, Duration start) async {
-    final wantsSubs =
-        rx.canSubtitle && !(plan.requested == AudioMode.dublado && (s.fromDubbedAddon || s.hasPortugueseAudio));
+    final dubbedAudio = plan.requested == AudioMode.dublado && (s.fromDubbedAddon || s.hasPortugueseAudio);
+    final wantsSubs = rx.canSubtitle && !subtitlesOff && (_chosenSub != null || !dubbedAudio);
     String? vtt, srt;
     subtitle = null;
-    if (wantsSubs) {
-      final pick = pickSubtitle([...s.subtitles, ...plan.subtitles], s);
-      final text = pick == null ? null : await SubtitleTexts.load(pick.url);
-      if (text != null) {
-        (vtt, srt) = await _relay.subtitleUrls(text, tvHost: tv.host);
-        subtitle = pick;
+    _trackIds.clear();
+    final tracks = <CastTrack>[];
+    int? activeTrack;
+    if (rx.canSubtitle) {
+      final pick = wantsSubs ? (_chosenSub ?? pickSubtitle([...s.subtitles, ...plan.subtitles], s)) : null;
+      if (rx.liveSubtitleSwitch) {
+        // Google Cast: declara várias legendas de uma vez, para trocar na hora.
+        final choices = {...choicesFor(s), ?pick}.toList();
+        final texts = await Future.wait(
+          choices.map((c) => SubtitleTexts.load(c.url).timeout(const Duration(seconds: 6), onTimeout: () => null)),
+        );
+        for (final (i, c) in choices.indexed) {
+          final text = texts[i];
+          if (text == null) continue;
+          final (url, _) = await _relay.subtitleUrls(text, tvHost: tv.host);
+          final id = tracks.length + 1;
+          _trackIds[c.url] = id;
+          tracks.add(
+            CastTrack(
+              id: id,
+              name: c.isBrazilian ? 'Português (Brasil)' : (c.isPortuguese ? 'Português' : 'English'),
+              language: c.isBrazilian ? 'pt-BR' : (c.isPortuguese ? 'pt' : 'en'),
+              url: url,
+            ),
+          );
+          if (c == pick) {
+            activeTrack = id;
+            vtt = url;
+            subtitle = c;
+          }
+        }
+      } else if (pick != null) {
+        final text = await SubtitleTexts.load(pick.url);
+        if (text != null) {
+          (vtt, srt) = await _relay.subtitleUrls(text, tvHost: tv.host);
+          subtitle = pick;
+        }
       }
     }
     // O nome do formato que esta TV aceita (DLNA pergunta à TV). Não toca: próxima fonte.
@@ -175,6 +232,8 @@ class CastController extends ChangeNotifier {
       image: meta!.posterUrl,
       vttUrl: vtt,
       srtUrl: srt,
+      textTracks: tracks,
+      activeTextTrack: activeTrack,
       start: rx.canStartAt ? start : Duration.zero,
     );
   }
@@ -249,6 +308,53 @@ class CastController extends ChangeNotifier {
     phase = CastPhase.failed;
     message = text;
     notifyListeners();
+  }
+
+  // ------------------------------------------------------------------ legenda, áudio, versão
+
+  /// Versões disponíveis e a que está na TV.
+  List<StreamSource> get versions => _plan?.sources ?? const [];
+  int get currentVersion => _index;
+
+  /// Troca a legenda (null: desliga). Google Cast troca na hora; LG/Samsung
+  /// recebem o vídeo de novo, do mesmo ponto, com a legenda nova.
+  Future<void> selectSubtitle(SubtitleSource? sub) async {
+    final rx = receiver;
+    if (rx == null || !rx.canSubtitle) return;
+    _chosenSub = sub;
+    subtitlesOff = sub == null;
+    final id = sub == null ? null : _trackIds[sub.url];
+    if (rx.liveSubtitleSwitch && (sub == null || id != null)) {
+      await _safe(() => rx.setTextTrack(id));
+      subtitle = sub;
+      notifyListeners();
+      return;
+    }
+    _reload();
+  }
+
+  List<CastTrack> get audioTracks => receiver?.audioTracks ?? const [];
+  int? get activeAudioTrack => receiver?.activeAudioTrack;
+
+  Future<void> selectAudio(int id) async {
+    await _safe(() => receiver!.setAudioTrack(id));
+    notifyListeners();
+  }
+
+  /// Põe outra versão na TV, do mesmo ponto (Roku: do começo).
+  void selectVersion(int index) {
+    if (index < 0 || index >= versions.length) return;
+    _reload(index: index);
+  }
+
+  void _reload({int? index}) {
+    final at = status.position;
+    final gen = ++_generation;
+    _poll?.cancel();
+    _started = false;
+    phase = CastPhase.loading;
+    notifyListeners();
+    unawaited(_load(index ?? _index, at, gen));
   }
 
   // ------------------------------------------------------------------ controles

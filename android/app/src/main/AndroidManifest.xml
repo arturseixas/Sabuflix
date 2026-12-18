@@ -60,6 +60,8 @@
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
         </intent>
+        <!-- Mandar o vídeo para o Web Video Caster. -->
+        <package android:name="com.instantbits.cast.webvideo"/>
         <!-- Abrir trailers no app do YouTube ou no navegador (url_launcher). -->
         <intent>
             <action android:name="android.intent.action.VIEW"/>

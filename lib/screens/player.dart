@@ -13,6 +13,7 @@ import '../data/streams.dart';
 import '../data/subtitles.dart';
 import '../widgets/cast_ui.dart';
 import '../widgets/common.dart';
+import '../widgets/external_ui.dart';
 import '../widgets/playback_ui.dart';
 
 /// Abre o player em tela cheia. Para séries, passe o [episode].
@@ -443,6 +444,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       videoId: widget.videoId,
       indianTitle: widget.indianTitle,
       currentUrl: _current?.url,
+      meta: widget.meta,
+      episode: widget.episode,
     );
     if (!mounted) return;
     if (choice == null) {
@@ -452,6 +455,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     if (choice.source != null && choice.source == _current && choice.mode == _plan?.requested) return;
     _resolve(mode: choice.mode, preferred: choice.source);
+  }
+
+  /// Web Video Caster / copiar o link da versão que está tocando.
+  Future<void> _openExternal() async {
+    final source = _current;
+    if (source == null || source.addonId == 'local') return;
+    await _player.pause();
+    if (!mounted) return;
+    await showExternalActions(
+      context,
+      source: source,
+      meta: widget.meta,
+      episode: widget.episode,
+      subtitles: _plan?.subtitles ?? const [],
+    );
   }
 
   /// Passa para a TV do ponto em que está, e fecha o player do celular.
@@ -540,6 +558,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
             style: Sx.ui(size: 14, weight: FontWeight.w600),
           ),
         ),
+        MaterialCustomButton(icon: const Icon(Icons.open_in_new_rounded), onPressed: _openExternal),
+        const SizedBox(width: 4),
         MaterialCustomButton(icon: const Icon(Icons.cast_rounded), onPressed: _castToTv),
         const SizedBox(width: 4),
         MaterialCustomButton(icon: const Icon(Icons.subtitles_outlined), onPressed: _openTracks),

@@ -248,6 +248,8 @@ class _Header extends StatelessWidget {
       videoId: ep?.id ?? meta.id,
       indianTitle: _isIndian(d),
       currentUrl: null,
+      meta: meta,
+      episode: ep,
     );
     if (choice == null || !context.mounted) return;
     await openPlayer(context, meta, episode: ep, preferred: choice.source, indianTitle: _isIndian(d));
