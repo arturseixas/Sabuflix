@@ -155,7 +155,7 @@ class StreamSource {
 
   // ---------------------------------------------------------------- leitura do texto
 
-  static final _resRe = RegExp(r'(?<![0-9])(2160|1440|1080|720|576|480|360)p', caseSensitive: false);
+  static final _resRe = RegExp(r'(?<![0-9])(\d{3,4})p(?![a-z])', caseSensitive: false);
   static final _uhdRe = RegExp(r'\b(4k|uhd)\b', caseSensitive: false);
   static final _sizeRe = RegExp(r'(\d+(?:[.,]\d+)?)\s*(TB|GB|GiB|MB|MiB)\b', caseSensitive: false);
 
@@ -173,8 +173,25 @@ class StreamSource {
 
   /// Altura da imagem (2160, 1080, 720...), ou null se o addon não disser.
   late final int? height = () {
-    final m = _resRe.firstMatch(_text);
-    if (m != null) return int.parse(m.group(1)!);
+    // Alturas fora do padrão (4K recortado vira "1632p") vão para a faixa mais próxima.
+    for (final m in _resRe.allMatches(_text)) {
+      final h = int.parse(m.group(1)!);
+      if (h < 240 || h > 4400) continue;
+      return h >=
+              1500 // 4K recortado (3840×1632) ainda é 4K
+          ? 2160
+          : h >= 1260
+          ? 1440
+          : h >= 900
+          ? 1080
+          : h >= 650
+          ? 720
+          : h >= 540
+          ? 576
+          : h >= 420
+          ? 480
+          : 360;
+    }
     return _uhdRe.hasMatch(_text) ? 2160 : null;
   }();
 
@@ -186,6 +203,17 @@ class StreamSource {
   late final bool downloadOnly = _has(r'download\s*only');
   late final bool isHls = Uri.parse(url).path.toLowerCase().endsWith('.m3u8') || _has(r'\bhls\b');
   late final bool isDash = Uri.parse(url).path.toLowerCase().endsWith('.mpd') || _has(r'\bdash\b');
+
+  static final _extraRe = RegExp(
+    r'\b(trailer|teaser|tv spot|spot|promo|preview|deleted|outtakes?|bloopers|featurette|behind the scenes|'
+    r'making of|interview|review|reaction|clip|scene|soundtrack|ost|songs?|instrumental|commercial|'
+    r'music video|karaoke|audiobook|radio|premiere|nominations?)\b',
+    caseSensitive: false,
+  );
+
+  /// Parece extra (trailer, comercial, cena cortada), não o filme. O Archive.org
+  /// devolve isso para filmes que não são de domínio público.
+  bool get looksLikeExtra => _extraRe.hasMatch(_text);
 
   /// Taxa de bits em Mbps, quando o addon informa ("~3.5 Mbps").
   late final double? mbps = () {
@@ -278,8 +306,12 @@ class StreamSource {
       audioLanguages.isNotEmpty && audioLanguages.every((l) => l == 'hi' || l == 'ta' || l == 'te');
 
   /// Serve para o modo Legendado: áudio original e sem legenda fixa estrangeira.
+  /// Só áudio em português (dublado), sem a faixa original.
+  bool get portugueseOnly => dubLanguage == 'pt' || (audioLanguages.length == 1 && hasPortugueseAudio);
+
   bool suitsSubbed({bool indianTitle = false}) =>
       !fromDubbedAddon &&
+      !portugueseOnly &&
       !foreignHardsub &&
       (indianTitle ? dubLanguage == null || dubLanguage == 'hi' : !foreignDub && !indianDubOnly);
 
@@ -382,6 +414,8 @@ class StreamSource {
       case AudioMode.legendado:
         if (fromDubbedAddon) s -= 200; // só como último recurso
         if (!indianTitle && indianDubOnly) s -= 60;
+        // Dublagem em português sem o áudio original: no Legendado é como dublagem estrangeira.
+        if (!fromDubbedAddon && portugueseOnly) s -= 150;
     }
     if (tv != null) s += tvAdjustment(tv, mode, indianTitle: indianTitle);
     return s;

@@ -30,6 +30,20 @@ class Addon {
     ),
     // Mais fontes no idioma original (PenguPlay: vários provedores, inclusive HLS).
     Addon(id: 'penguplay', role: AddonRole.original, manifestUrl: _pengu),
+    // PlavioHD: vários provedores por título, com idioma em cada fonte.
+    Addon(id: 'plavio', role: AddonRole.original, manifestUrl: _plavio),
+    // Nuvibox (qualidades 2160p a 480p, maior taxa de bits primeiro).
+    Addon(
+      id: 'nuvibox',
+      role: AddonRole.original,
+      manifestUrl: 'https://m.nuvibox.workers.dev/c/qualities=1080p,2160p,480p,720p|sort=bitrate_desc/manifest.json',
+    ),
+    // Archive.org: filmes em domínio público (clássicos). Extras como trailers são filtrados.
+    Addon(
+      id: 'archive',
+      role: AddonRole.original,
+      manifestUrl: 'https://dev.nebulawp.org/stremio/archive.org-addon/manifest.json',
+    ),
     // Fontes dubladas em português.
     Addon(
       id: 'froststream',
@@ -44,7 +58,10 @@ class Addon {
       manifestUrl: 'https://opensubtitlesv3-pro.dexter21767.com/eyJsYW5ncyI6WyJwb3J0dWd1ZXNlLWJyIiwicG9ydHVndWVzZSIsImVuZ2xpc2giXSwic291cmNlIjoiYWxsIiwiYWlUcmFuc2xhdGVkIjpmYWxzZSwiYXV0b0FkanVzdG1lbnQiOnRydWV9/manifest.json',
     ),
     Addon(id: 'penguplay-subs', role: AddonRole.subtitles, manifestUrl: _pengu),
+    Addon(id: 'plavio-subs', role: AddonRole.subtitles, manifestUrl: _plavio),
   ];
+
+  static const _plavio = 'https://hd.plavio.site/u/6ht-ln3govQJW58MMHgqLg/manifest.json';
 
   static const _pengu =
       'https://pengu.uk/zbdBBSwMxEAXg_5JzpbullNqbWtEVLEIpiJcwm4zdabKZ7WSzWMX_Lgotkvb4vuG9w3ypyEkM6qlrbJNqtVAc1Oiokw6N85jpgFtoeSCM2eEPa_64xNEKDecNkiSc70Pn4YCSM1lPwZ3rO8Q-U0MBd3w4qmDUk3JW_M9lMT9lSxFqj9qSoDltQeob3bPDoBZqXYXizktbbavXp_lytVk9Dt2yvN88TPe7faXfdPd868L1VclqpHpq8ZPD7-duWhQyMF4D6xdIntX3Dw/manifest.json';
@@ -177,7 +194,12 @@ class AddonClient {
   /// Fontes guardadas no aparelho (até [diskTtl]), para começar sem esperar a rede.
   List<StreamSource>? cachedStreams(Addon addon, String type, String id) {
     final hit = disk?.get(_streamUrl(addon, type, id), diskTtl);
-    return hit == null ? null : _parseStreams(hit, addon).where((s) => s.matchesEpisode(id)).toList();
+    return hit == null
+        ? null
+        : _parseStreams(
+            hit,
+            addon,
+          ).where((s) => s.matchesEpisode(id) && !(addon.id == 'archive' && s.looksLikeExtra)).toList();
   }
 
   List<SubtitleSource>? cachedSubtitles(Addon addon, String type, String id) {
@@ -190,7 +212,7 @@ class AddonClient {
     try {
       if (!_supports(addon, 'stream', type, id)) return const [];
       final list = _parseStreams(await _getJson(_streamUrl(addon, type, id), persist: true), addon);
-      return list.where((s) => s.matchesEpisode(id)).toList();
+      return list.where((s) => s.matchesEpisode(id) && !(addon.id == 'archive' && s.looksLikeExtra)).toList();
     } catch (_) {
       return const [];
     }
@@ -256,21 +278,32 @@ class AddonClient {
   }
 
   Future<LinkCheck> _inspect(StreamSource s, Duration timeout) async {
-    StreamSubscription<List<int>>? sub;
     final sw = Stopwatch()..start();
     try {
       final req = http.Request('GET', Uri.parse(s.url))
         ..followRedirects = true
         ..maxRedirects = 8
-        ..headers.addAll({'Range': 'bytes=0-1', ...s.headers});
+        ..headers.addAll({'Range': 'bytes=0-15', ...s.headers});
       final res = await _client.send(req).timeout(timeout);
-      sub = res.stream.listen(null, onError: (_) {});
-      if (res.statusCode != 200 && res.statusCode != 206) return const LinkCheck.dead();
+      if (res.statusCode != 200 && res.statusCode != 206) {
+        unawaited(res.stream.listen(null, onError: (_) {}).cancel());
+        return const LinkCheck.dead();
+      }
+      // Os primeiros bytes dizem o que é de verdade (playlist HLS servida como .txt, página HTML…).
+      List<int> head;
+      try {
+        head = await res.stream.first.timeout(timeout);
+      } catch (_) {
+        head = const [];
+      }
+      final start = String.fromCharCodes(head.take(16)).trimLeft();
       final type = (res.headers['content-type'] ?? '').toLowerCase();
-      final hls = s.isAdaptive || type.contains('mpegurl') || type.contains('dash');
+      final hls = s.isAdaptive || type.contains('mpegurl') || type.contains('dash') || start.startsWith('#EXTM3U');
+      final htmlBody = start.startsWith('<!DOCTYPE') || start.startsWith('<html') || start.startsWith('{');
       if (type.contains('text/html') || type.contains('application/json') || (type.contains('xml') && !hls)) {
         return const LinkCheck.dead();
       }
+      if (htmlBody && !hls) return const LinkCheck.dead();
       int? size;
       final range = res.headers['content-range'];
       if (res.statusCode == 206 && range != null) {
@@ -278,11 +311,14 @@ class AddonClient {
       } else if (res.statusCode == 200) {
         size = int.tryParse(res.headers['content-length'] ?? '');
       }
-      return LinkCheck(ok: true, sizeBytes: size != null && size > 1024 ? size : null, hls: hls, latency: sw.elapsed);
+      return LinkCheck(
+        ok: true,
+        sizeBytes: !hls && size != null && size > 1024 ? size : null,
+        hls: hls,
+        latency: sw.elapsed,
+      );
     } catch (_) {
       return const LinkCheck.dead();
-    } finally {
-      unawaited(sub?.cancel());
     }
   }
 }

@@ -74,8 +74,11 @@ O app fala o protocolo de addons do Stremio, mas esconde as fontes: o usuário s
 | Catálogo e metadados | Cinemeta | `/catalog`, `/meta` |
 | Áudio original | HdHub | `/stream/{type}/{id}.json` |
 | Áudio original | PenguPlay | `/stream/{type}/{id}.json` (+ legendas) |
+| Áudio original | PlavioHD | `/stream/{type}/{id}.json` (+ legendas) |
+| Áudio original | Nuvibox | `/stream/{type}/{id}.json` |
+| Domínio público | Archive.org (extras como trailers filtrados) | `/stream/movie/{id}.json` |
 | Dublado (pt-BR) | FrostStream | `/stream/{type}/{id}.json` |
-| Legendas | OpenSubtitles PRO (pt-BR, pt-PT, inglês; sem IA), PenguPlay de reserva | `/subtitles/{type}/{id}.json` |
+| Legendas | OpenSubtitles PRO (pt-BR, pt-PT, inglês; sem IA), PenguPlay e PlavioHD de reserva | `/subtitles/{type}/{id}.json` |
 
 As URLs ficam em `lib/data/addons.dart` (`Addon.defaults`).
 

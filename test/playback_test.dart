@@ -214,7 +214,7 @@ void main() {
           );
         }
         // Teste de link (Range: bytes=0-1).
-        if (req.headers['Range'] == 'bytes=0-1') {
+        if ((req.headers['Range'] ?? '').startsWith('bytes=0-')) {
           if (deadLinks.any(url.contains)) return http.Response('<Error>expired</Error>', 403);
           return http.Response('xx', 206, headers: {'content-type': 'video/x-matroska'});
         }
