@@ -33,7 +33,7 @@ https://github.com/arturseixas/sabuflix/releases/latest/download/sabuflix.apk
 
   | TV | Protocolo | Legenda | Começa de onde parou | Avançar |
   |---|---|---|---|---|
-  | Roku | ECP ("Play on Roku", porta 8060) | não | não | voltar 10 s |
+  | Roku | ECP ("Play on Roku", porta 8060) — só MP4 e HLS | não | não | voltar 10 s |
   | Google TV / Chromecast | Google Cast (CASTV2, porta 8009) | sim (WebVTT) | sim | sim |
   | Samsung, LG e outras | DLNA / UPnP AVTransport | sim (SRT) | sim | sim |
 

@@ -370,6 +370,52 @@ void main() {
     });
   });
 
+  test('Roku só com MKV: avisa na hora (sem tentativas) e indica o Web Video Caster', () async {
+    final fake = FakeTv(tv(CastKind.roku), seekable: false, subs: false, formats: {'mp4', 'm3u8'});
+    final roku = CastDevice(
+      id: 'r',
+      name: 'Home TV',
+      kind: CastKind.roku,
+      host: '127.0.0.1',
+      port: 1,
+      manufacturer: 'Roku',
+    );
+    final c = CastController(
+      receiverFactory: (_) => fake,
+      relay: relay,
+      playback: fakePlayback([
+        {'name': 'A 1080p', 'description': '6 GB', 'url': 'https://cdn.test/a.mkv'},
+        {'name': 'B 1080p', 'description': '14 GB', 'url': 'https://cdn.test/b.mkv'},
+      ]),
+    );
+    final sw = Stopwatch()..start();
+    await c.start(roku, meta);
+    await settle(c);
+    expect(sw.elapsed, lessThan(const Duration(seconds: 2)));
+    expect(fake.loads, isEmpty);
+    expect(c.phase, CastPhase.failed);
+    expect(c.message, contains('Este Roku não toca o formato deste título (MKV)'));
+    expect(c.message, contains('Web Video Caster'));
+    await c.stop();
+  });
+
+  test('Roku: vai direto na versão MP4, mesmo com MKVs melhores na lista', () async {
+    final fake = FakeTv(tv(CastKind.roku), seekable: false, subs: false, formats: {'mp4', 'm3u8'});
+    final c = CastController(
+      receiverFactory: (_) => fake,
+      relay: relay,
+      playback: fakePlayback([
+        {'name': 'A 1080p', 'description': '6 GB', 'url': 'https://cdn.test/a.mkv'},
+        {'name': 'B 720p', 'description': 'MP4 Original Audio 1 GB', 'url': 'https://cdn.test/b.mp4'},
+      ]),
+      pollEvery: const Duration(milliseconds: 30),
+    );
+    await c.start(tv(CastKind.roku), meta);
+    await settle(c);
+    expect(fake.loads.single.url, 'https://cdn.test/b.mp4');
+    await c.stop();
+  });
+
   test('DLNA nunca recebe HLS', () {
     final hls = StreamSource.fromJson(
       {'name': 'X 1080p', 'description': 'HLS', 'url': 'https://a.test/x.m3u8'},
@@ -397,7 +443,7 @@ void main() {
 
     test('legendado na TV evita arquivo com hindi + original (a TV tocaria o hindi)', () {
       final dual = s('Hindi + English 2 GB');
-      final single = s('Original Audio 2 GB', url: 'https://a.test/y.mkv');
+      final single = s('Original Audio 2 GB', url: 'https://a.test/y.mp4');
       // No celular o app escolhe a faixa; na TV, não: o arquivo com hindi perde pontos.
       expect(dual.tvAdjustment(TvTarget.roku, AudioMode.legendado), lessThanOrEqualTo(-45));
       expect(single.tvAdjustment(TvTarget.roku, AudioMode.legendado), 0);

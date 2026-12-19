@@ -29,6 +29,14 @@ class RokuReceiver extends CastReceiver {
   @override
   bool get canSubtitle => false;
 
+  /// O "Play on Roku" só abre MP4 (e HLS). MKV ele não reconhece: nem tenta.
+  @override
+  Future<String?> mimeFor(String container) async => switch (container) {
+    'mp4' => 'video/mp4',
+    'm3u8' => 'application/x-mpegurl',
+    _ => null,
+  };
+
   static String formatFor(String container) => switch (container) {
     'm3u8' => 'hls',
     'mp4' => 'mp4',

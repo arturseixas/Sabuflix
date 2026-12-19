@@ -56,6 +56,9 @@ class CastController extends ChangeNotifier {
   /// Versões que a TV não conseguiu tocar nesta tentativa (para o aviso de erro).
   final tried = <String>[];
 
+  /// Formatos pulados por a TV não abrir (ex.: MKV no Roku).
+  final skippedFormats = <String>[];
+
   final CastReceiver Function(CastDevice) _factory;
   final CastRelay _relay;
   final Playback _playback;
@@ -106,6 +109,7 @@ class CastController extends ChangeNotifier {
     phase = CastPhase.connecting;
     message = null;
     tried.clear();
+    skippedFormats.clear();
     subtitlesOff = false;
     _chosenSub = null;
     status = const CastStatus(CastState.idle);
@@ -131,13 +135,21 @@ class CastController extends ChangeNotifier {
     final plan = _plan!;
     final rx = receiver!;
     final tv = device!;
-    for (var i = index; i < plan.sources.length && i < index + 6; i++) {
+    var attempts = 0;
+    for (var i = index; i < plan.sources.length && attempts < 6; i++) {
       if (gen != _generation) return;
+      final s = plan.sources[i];
+      // Formato que esta TV não abre: pula sem gastar tentativa nem tempo.
+      final container = containerOf(s);
+      if (await rx.mimeFor(container) == null) {
+        skippedFormats.add(container.toUpperCase());
+        continue;
+      }
+      attempts++;
       _index = i;
       phase = CastPhase.loading;
       notifyListeners();
-      final s = plan.sources[i];
-      tried.add([s.qualityLabel, containerOf(s).toUpperCase(), ?s.sizeLabel].join(' '));
+      tried.add([s.qualityLabel, container.toUpperCase(), ?s.sizeLabel].join(' '));
       try {
         final media = await _prepare(s, rx, tv, plan, start);
         await rx.load(media).timeout(const Duration(seconds: 30));
@@ -298,10 +310,19 @@ class CastController extends ChangeNotifier {
   }
 
   /// Nenhuma versão tocou: diz quais foram tentadas (ajuda a entender o porquê).
-  void _failAll() => _fail(
-    'A TV não conseguiu tocar este título (${tried.length} ${tried.length == 1 ? 'versão tentada' : 'versões tentadas'}: '
-    '${tried.take(4).join(', ')}). Tente outra TV ou assista no celular.',
-  );
+  void _failAll() {
+    if (tried.isEmpty && skippedFormats.isNotEmpty) {
+      final formats = skippedFormats.toSet().join(' e ');
+      return _fail(
+        '${device?.brand == 'Roku' ? 'Este Roku' : 'Esta TV'} não toca o formato deste título ($formats) pelo celular. '
+        'Use o botão Web Video Caster: ele tem um player próprio na TV que abre $formats.',
+      );
+    }
+    _fail(
+      'A TV não conseguiu tocar este título (${tried.length} ${tried.length == 1 ? 'versão tentada' : 'versões tentadas'}: '
+      '${tried.take(4).join(', ')}). Tente outra TV, o botão Web Video Caster ou assista no celular.',
+    );
+  }
 
   void _fail(String text) {
     _poll?.cancel();

@@ -441,8 +441,11 @@ class StreamSource {
         if (_dtsAudio) s -= 30;
         if (isHls) s += 10;
       case TvTarget.roku:
+        // "Play on Roku" só toca MP4 e HLS; MKV nem chega a abrir.
+        if (mkv) s -= 300;
+        if (isDash) s -= 300;
         if (_dtsAudio) s -= 20; // Roku não decodifica DTS
-        if (tenBit) s -= 5;
+        if (hevc || tenBit) s -= 15; // Rokus sem 4K não decodificam HEVC
       case TvTarget.dlna:
         if (isAdaptive) s -= 300; // HLS/DASH por DLNA: as TVs não tocam ("arquivo não reconhecido")
         if (_dtsAudio) s -= 25; // Samsung e LG novas tiraram o DTS
