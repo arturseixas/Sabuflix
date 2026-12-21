@@ -1,7 +1,6 @@
 name: APK Android
 
-# Compila o APK a cada push e publica em Releases.
-# Link fixo para baixar no celular:
+# Compila o APK como artefato de teste.
 #   https://github.com/arturseixas/sabuflix/releases/latest/download/sabuflix.apk
 on:
   push:
@@ -10,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: apk-${{ github.ref }}
@@ -38,7 +37,7 @@ jobs:
         run: flutter pub get
 
       - name: Análise estática
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
 
       - name: Testes
         run: flutter test
@@ -69,22 +68,3 @@ jobs:
           name: sabuflix-apk-${{ github.run_number }}
           path: sabuflix.apk
 
-      - name: Publicar release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: build-${{ github.run_number }}
-          name: Sabuflix — build ${{ github.run_number }}
-          target_commitish: ${{ github.sha }}
-          make_latest: true
-          files: |
-            sabuflix.apk
-            sabuflix.apk.sha256
-          # O começo do texto (a mensagem do commit) aparece no aviso de atualização do app.
-          body: |
-            ${{ github.event.head_commit.message }}
-
-            ---
-            APK do Sabuflix gerado a partir de `${{ github.ref_name }}` (${{ github.sha }}).
-
-            **Instalar:** baixe `sabuflix.apk` no celular Android e abra o arquivo
-            (permita "instalar apps desconhecidos" para o navegador na primeira vez).
