@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:io' show Platform;
+
+import 'package:qr_flutter/qr_flutter.dart';
+import '../data/phone_remote.dart';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -60,6 +64,72 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
+  static const _window = MethodChannel('sabuflix/pip');
+  bool _mini = false;
+  PhoneRemote? _remote;
+  bool _opening = false;
+
+  Future<void> _toggleMini() async {
+    final enabled = !_mini;
+    await _window.invokeMethod<void>(enabled ? 'enter' : 'leave');
+    if (mounted) setState(() => _mini = enabled);
+  }
+
+  Future<void> _command(String action) async {
+    if (!mounted) return;
+    final state = _player.state;
+    switch (action) {
+      case 'toggle':
+        await _player.playOrPause();
+      case 'back':
+      case 'next':
+        final target = state.position.inMilliseconds + (action == 'next' ? 10000 : -10000);
+        await _player.seek(Duration(milliseconds: target.clamp(0, state.duration.inMilliseconds).toInt()));
+      case 'down':
+      case 'up':
+        await _player.setVolume((state.volume + (action == 'up' ? 5 : -5)).clamp(0, 100).toDouble());
+    }
+  }
+
+  Future<void> _phone() async {
+    if (_opening) return;
+    _opening = true;
+    try {
+      final remote = _remote ?? await PhoneRemote.start(_command);
+      if (!mounted) {
+        remote.close();
+        return;
+      }
+      setState(() => _remote = remote);
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Controle pelo celular'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Text('Na mesma rede Wi-Fi de confiança, leia o código com a câmera do celular.'),
+              const SizedBox(height: 14),
+              QrImageView(data: remote.url, size: 200, backgroundColor: Colors.white),
+              const Text('Quem tiver o código pode controlar este vídeo até você desconectar ou sair do player.'),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () {
+              remote.close();
+              setState(() => _remote = null);
+              Navigator.pop(ctx);
+            }, child: const Text('Desconectar')),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Fechar')),
+          ],
+        ),
+      );
+    } catch (_) {
+      if (mounted) _showNotice('Verifique a conexão com a rede local.');
+    } finally {
+      _opening = false;
+    }
+  }
+
   late final Player _player = Player(
     configuration: const PlayerConfiguration(title: 'Sabuflix', bufferSize: 96 * 1024 * 1024),
   );
@@ -156,6 +226,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     for (final s in _subs) {
       s.cancel();
     }
+    _remote?.close();
+    if (Platform.isWindows) _window.invokeMethod<void>('leave');
     _player.dispose();
     SystemChrome.setPreferredOrientations(const []);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -544,7 +616,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       automaticallyImplySkipPreviousButton: false,
       bufferingIndicatorBuilder: (_) => const _Spinner(),
       topButtonBarMargin: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-      topButtonBar: [
+      topButtonBar: _mini ? [] : [
         MaterialCustomButton(
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: () => Navigator.of(context).maybePop(),
@@ -566,7 +638,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         const SizedBox(width: 4),
         MaterialCustomButton(icon: const Icon(Icons.tune_rounded), onPressed: _openVersions),
       ],
-      primaryButtonBar: [
+      primaryButtonBar: _mini ? [const Center(child: MaterialPlayOrPauseButton(iconSize: 36))] : [
         const Spacer(flex: 2),
         MaterialCustomButton(
           icon: const Icon(Icons.replay_10_rounded),
@@ -584,6 +656,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
         const Spacer(flex: 2),
       ],
       bottomButtonBar: [
+        if (Platform.isWindows) ...[
+          MaterialCustomButton(
+            icon: Icon(_mini ? Icons.open_in_full : Icons.picture_in_picture_alt,
+                semanticLabel: _mini ? 'Restaurar janela' : 'Janela flutuante'),
+            onPressed: _toggleMini,
+          ),
+          if (!_mini)
+            MaterialCustomButton(
+              icon: Icon(Icons.phone_android, color: _remote == null ? null : Colors.greenAccent,
+                  semanticLabel: 'Controle pelo celular'),
+              onPressed: _phone,
+            ),
+        ],
         MaterialPositionIndicator(style: Sx.ui(size: 12.5, weight: FontWeight.w500)),
         const Spacer(),
       ],
@@ -603,19 +688,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 controller: _video,
                 controls: MaterialVideoControls,
                 fill: Colors.black,
-                subtitleViewConfiguration: const SubtitleViewConfiguration(
+                subtitleViewConfiguration: SubtitleViewConfiguration(
                   style: TextStyle(
                     fontFamily: Sx.display,
-                    fontSize: 54,
+                    fontSize: _mini ? 18 : 54,
                     height: 1.35,
                     fontWeight: FontWeight.w600,
                     color: Colors.white,
-                    shadows: [
+                    shadows: const [
                       Shadow(blurRadius: 6, color: Colors.black),
                       Shadow(offset: Offset(0, 2), blurRadius: 4, color: Colors.black),
                     ],
                   ),
-                  padding: EdgeInsets.fromLTRB(32, 0, 32, 28),
+                  padding: const EdgeInsets.fromLTRB(32, 0, 32, 28),
                 ),
               ),
             ),

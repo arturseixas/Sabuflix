@@ -1,6 +1,8 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -25,6 +27,28 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  flutter::MethodChannel<flutter::EncodableValue> pip(
+      flutter_controller_->engine()->messenger(), "sabuflix/pip",
+      &flutter::StandardMethodCodec::GetInstance());
+  pip.SetMethodCallHandler([this](const auto& call, auto result) {
+    HWND hwnd = GetHandle();
+    if (call.method_name() == "enter" && !mini_) {
+      placement_.length = sizeof(WINDOWPLACEMENT);
+      GetWindowPlacement(hwnd, &placement_);
+      MONITORINFO info = {};
+      info.cbSize = sizeof(info);
+      GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &info);
+      ShowWindow(hwnd, SW_RESTORE);
+      SetWindowPos(hwnd, HWND_TOPMOST, info.rcWork.right - 464,
+                   info.rcWork.bottom - 314, 440, 290, SWP_SHOWWINDOW);
+      mini_ = true;
+    } else if (call.method_name() == "leave" && mini_) {
+      SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+      SetWindowPlacement(hwnd, &placement_);
+      mini_ = false;
+    }
+    result->Success();
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {

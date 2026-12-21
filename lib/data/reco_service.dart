@@ -10,15 +10,17 @@ import 'models.dart';
 import 'playback.dart';
 import 'ratings.dart';
 import 'recommend.dart';
+import 'weekly.dart';
 
 /// Fileiras personalizadas da tela inicial.
 class HomeRecs {
-  const HomeRecs({this.forYou = const [], this.because, this.alsoWatched});
+  const HomeRecs({this.weekly = const [], this.forYou = const [], this.because, this.alsoWatched});
+  final List<MetaPreview> weekly;
   final List<MetaPreview> forYou;
   final RecoRow? because;
   final RecoRow? alsoWatched;
 
-  bool get isEmpty => forYou.isEmpty && because == null && alsoWatched == null;
+  bool get isEmpty => weekly.isEmpty && forYou.isEmpty && because == null && alsoWatched == null;
 }
 
 /// Liga o algoritmo ([Recommender]) aos dados do app e guarda o resultado.
@@ -64,6 +66,12 @@ class RecoService extends ChangeNotifier {
   void _listen() {
     if (_listening) return;
     _listening = true;
+    Account.instance.addListener(() {
+      home = null;
+      _builtAt = null;
+      notifyListeners();
+      refresh(force: true);
+    });
     final changed = Listenable.merge([Playback.instance, Library.instance, Ratings.instance]);
     changed.addListener(() {
       _debounce?.cancel();
@@ -77,6 +85,7 @@ class RecoService extends ChangeNotifier {
     _listen();
     if (loading) return;
     if (!force && _builtAt != null && DateTime.now().difference(_builtAt!) < const Duration(seconds: 30)) return;
+    final user = Account.instance.user?.id;
     loading = true;
     notifyListeners();
     try {
@@ -88,15 +97,23 @@ class RecoService extends ChangeNotifier {
       final inList = {for (final m in Library.instance.myList) m.id};
       final seed = Recommender.seedOf(taste);
       final (forYou, seedRows) = await (
-        recommender.forYou(taste, exclude: inList),
+        recommender.forYou(taste, exclude: inList, take: 28),
         seed == null
             ? Future.value((const <MetaPreview>[], const <MetaPreview>[]))
             : recommender.becauseYouWatched(seed, taste: taste, exclude: inList),
       ).wait;
       final (similar, also) = seedRows;
-      final shown = {for (final m in forYou.take(10)) m.id};
+      final signals = inputs();
+      final weekly = signals.history.isEmpty && signals.myList.isEmpty
+          ? <MetaPreview>[]
+          : await weeklyPicks(forYou, {...inList, for (final e in signals.history) e.meta.id},
+              user ?? 'local', DateTime.now());
+      if (user != Account.instance.user?.id) return;
+      final remaining = forYou.where((m) => !weekly.contains(m));
+      final shown = {for (final m in remaining.take(10)) m.id};
       home = HomeRecs(
-        forYou: forYou,
+        weekly: weekly,
+        forYou: remaining.take(20).toList(),
         because: seed == null || similar.isEmpty
             ? null
             : RecoRow(
@@ -114,6 +131,7 @@ class RecoService extends ChangeNotifier {
       debugPrint('Recomendação indisponível: $e');
     } finally {
       loading = false;
+      if (user != Account.instance.user?.id) refresh(force: true);
       notifyListeners();
     }
   }

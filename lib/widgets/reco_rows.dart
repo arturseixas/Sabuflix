@@ -169,6 +169,7 @@ class _PersonalRowsState extends State<PersonalRows> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (recs.weekly.isNotEmpty) row('Sua seleção da semana', recs.weekly),
           if (recs.forYou.isNotEmpty) row('Para você', recs.forYou),
           if (recs.because case final b?) row(b.title, b.items),
           if (recs.alsoWatched case final a?) row(a.title, a.items),
