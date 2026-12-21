@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/services.dart' show rootBundle;
+
 import 'remote_page.dart';
 
 class PhoneRemote {
@@ -46,6 +48,13 @@ class PhoneRemote {
         if (req.method == 'GET' && req.uri.path == '/') {
           res.headers.contentType = ContentType.html;
           res.write(remotePage);
+        } else if (req.method == 'GET' && const {
+          'Montserrat-300.ttf', 'Montserrat-500.ttf', 'Montserrat-600.ttf',
+        }.contains(action)) {
+          final data = await rootBundle.load('assets/fonts/$action');
+          res.headers.contentType = ContentType('font', 'ttf');
+          res.headers.set('Cache-Control', 'private, max-age=86400');
+          res.add(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
         } else if (!remote._closed && req.method == 'POST' &&
             req.headers['origin']?.single == origin &&
             req.headers['authorization']?.single == 'Bearer $token') {
@@ -71,4 +80,3 @@ class PhoneRemote {
     return remote;
   }
 }
-

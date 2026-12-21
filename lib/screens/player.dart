@@ -121,48 +121,43 @@ class _PlayerScreenState extends State<PlayerScreen> {
         };
       };
       setState(() => _remote = remote);
-      await showDialog<void>(
+      await showModalBottomSheet<void>(
         context: context,
-        builder: (ctx) => Dialog(
-          backgroundColor: const Color(0xff161719),
-          clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          insetPadding: const EdgeInsets.all(16),
-          child: SizedBox(
-            width: 376,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(24, 16, 24, 20),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Row(children: [
-                  const Expanded(child: Text('Controle pelo celular',
-                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: Colors.white))),
-                  IconButton(tooltip: 'Fechar', onPressed: () => Navigator.pop(ctx),
-                      icon: const Icon(Icons.close, color: Colors.white70)),
-                ]),
-                const SizedBox(height: 12),
-                const Text('Conecte o celular ao mesmo Wi-Fi do computador e escaneie o código com a câmera.',
-                    style: TextStyle(color: Colors.white70, height: 1.4)),
-                const SizedBox(height: 24),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
-                  child: QrImageView(data: remote.url, size: 196, backgroundColor: Colors.white),
-                ),
-                const SizedBox(height: 20),
-                const Text('Quem tiver o código pode controlar o vídeo. Use apenas em redes de confiança.',
-                    textAlign: TextAlign.center, style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.4)),
-                const SizedBox(height: 16),
-                SizedBox(width: double.infinity, height: 48, child: TextButton(
-                  style: TextButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.black),
-                  onPressed: () => Navigator.pop(ctx), child: const Text('Voltar ao vídeo'),
-                )),
-                TextButton(onPressed: () {
-                  remote.close();
-                  setState(() => _remote = null);
-                  Navigator.pop(ctx);
-                }, child: const Text('Desconectar', style: TextStyle(color: Colors.white70))),
+        isScrollControlled: true,
+        useSafeArea: true,
+        backgroundColor: Sx.glassStrong,
+        constraints: const BoxConstraints(maxWidth: 480),
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+        builder: (ctx) => SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Row(children: [
+                Expanded(child: Text('CONTROLE PELO CELULAR', style: Sx.title(17))),
+                GlassIconButton(icon: Icons.close_rounded, tooltip: 'Fechar', onTap: () => Navigator.pop(ctx)),
               ]),
-            ),
+              const SizedBox(height: 16),
+              Text('Conecte o celular ao mesmo Wi-Fi do computador e escaneie o código com a câmera.',
+                  style: Sx.prose(color: Sx.textSecondary)),
+              const SizedBox(height: 24),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
+                child: QrImageView(data: remote.url, size: 192, backgroundColor: Colors.white),
+              ),
+              const SizedBox(height: 20),
+              Text('Quem tiver o código pode controlar o vídeo. Use apenas em redes de confiança.',
+                  textAlign: TextAlign.center, style: Sx.prose(size: 13, color: Sx.textSecondary)),
+              const SizedBox(height: 20),
+              SxButton(label: 'Voltar ao vídeo', expand: true, onTap: () => Navigator.pop(ctx)),
+              const SizedBox(height: 12),
+              SxButton(label: 'Desconectar', kind: SxButtonKind.outline, expand: true, onTap: () {
+                remote.close();
+                setState(() => _remote = null);
+                Navigator.pop(ctx);
+              }),
+            ]),
           ),
         ),
       );
@@ -707,7 +702,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           ),
           if (!_mini)
             MaterialCustomButton(
-              icon: Icon(Icons.phone_android, color: _remote == null ? null : Colors.greenAccent,
+              icon: Icon(_remote == null ? Icons.phone_android_rounded : Icons.phonelink_rounded,
                   semanticLabel: 'Controle pelo celular'),
               onPressed: _phone,
             ),

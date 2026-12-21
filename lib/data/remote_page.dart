@@ -3,53 +3,60 @@ const remotePage = r'''
 <html lang="pt-BR">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#101113">
+<meta name="theme-color" content="#080808">
 <meta name="referrer" content="no-referrer">
 <title>Sabuflix · Controle remoto</title>
 <style>
+@font-face{font-family:Montserrat;src:url('/Montserrat-300.ttf');font-weight:300;font-display:swap}
+@font-face{font-family:Montserrat;src:url('/Montserrat-500.ttf');font-weight:500;font-display:swap}
+@font-face{font-family:Montserrat;src:url('/Montserrat-600.ttf');font-weight:600;font-display:swap}
 *{box-sizing:border-box}
-body{margin:0;background:#101113;color:#f6f7f8;font:16px system-ui,sans-serif;color-scheme:dark}
-main{width:min(100%,480px);margin:auto;padding:0 6vw 24px;padding-inline:min(6vw,28px);
-padding-top:env(safe-area-inset-top);padding-bottom:max(24px,env(safe-area-inset-bottom))}
-header,.line,.controls,.volume,button,small,figure{display:flex;align-items:center;justify-content:space-between}
-header{height:clamp(64px,11svh,92px)}
-strong{font-size:23px;font-weight:650;letter-spacing:-1.2px}
-small{gap:8px;color:#bfc3c7;font-size:13px}
+body{margin:0;background:#080808;color:#f5f5f5;font:500 14px Montserrat,system-ui,sans-serif;color-scheme:dark}
+main{width:min(100%,560px);position:relative;margin:auto;padding:0 20px max(24px,env(safe-area-inset-bottom))}
+header,.line,.controls,.volume,button,small,figure,strong{display:flex;align-items:center;justify-content:space-between}
+header{height:68px;position:absolute;inset:env(safe-area-inset-top) 20px auto;z-index:1}
+strong{font-size:13px;font-weight:600;letter-spacing:.28em;gap:7px}
+small{gap:8px;font-size:12px}
 svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-small svg{width:18px;color:#a4ebcd}
-figure{margin:0;position:relative;background:#212427;border-radius:16px;overflow:hidden;
-aspect-ratio:16/9;max-height:30svh;width:100%;justify-content:center}
-figure svg{width:56px;height:56px;color:#899296;stroke-width:1.1}
-img{position:absolute;inset:0;object-fit:cover;width:100%;height:100%}
-h1{font-size:clamp(23px,6.6vw,30px);font-weight:600;letter-spacing:-.7px;line-height:1.18;
-margin:clamp(20px,4svh,36px) 0 4px;overflow-wrap:anywhere}
-p{margin:0;color:#aeb4bc;font-size:14px}
+small svg{width:18px}
+figure{margin:0 -20px;position:relative;background:#181818;overflow:hidden;
+height:clamp(224px,46svh,448px);justify-content:center}
+figure svg{width:56px;height:56px;color:#666668;stroke-width:1.1}
+img,figure:after{position:absolute;inset:0;object-fit:cover;object-position:60% 40%;width:100%;height:100%}
+figure:after{content:'';background:linear-gradient(#080808aa,transparent 35%,#080808cc 72%,#080808)}
+h1{font:300 clamp(26px,8.4vw,38px)/1.08 Montserrat,sans-serif;letter-spacing:.12em;text-transform:uppercase;
+position:relative;margin:-64px 0 12px;overflow-wrap:anywhere}
+h1.long{font-size:clamp(21px,6vw,30px)}
+p{position:relative;margin:0;color:#9a9a9a;font-size:13px}
 fieldset{padding:0;border:0;margin:12px 0 0;min-width:0}
 fieldset:disabled{opacity:.5}
 input{display:block;margin:0;width:100%;min-width:0;appearance:none;height:44px;
-background:linear-gradient(to right,var(--fill,#a4ebcd) var(--p,0%),#404347 var(--p,0%)) center/100% 4px no-repeat;cursor:pointer}
-input::-webkit-slider-thumb{appearance:none;width:14px;height:14px;border-radius:50%;background:var(--fill,#a4ebcd)}
-input::-moz-range-thumb{width:14px;height:14px;border:0;background:var(--fill,#a4ebcd)}
-.line{font-size:13px;color:#c1c6cb;margin-top:-6px;font-variant-numeric:tabular-nums}
+background:linear-gradient(to right,var(--fill,#f5f5f5) var(--p,0%),#ffffff40 var(--p,0%)) center/100% 4px no-repeat;cursor:pointer}
+input::-webkit-slider-thumb{appearance:none;width:14px;height:14px;border-radius:50%;background:var(--fill,#f5f5f5)}
+input::-moz-range-thumb{width:14px;height:14px;border:0;background:var(--fill,#f5f5f5)}
+.line{font-size:13px;color:#f5f5f5;margin-top:-6px;font-variant-numeric:tabular-nums}
 .controls{max-width:312px;margin:clamp(16px,4svh,40px) auto}
 button{color:inherit;background:none;border:none;justify-content:center;min-width:48px;min-height:48px;
 padding:0;touch-action:manipulation;cursor:pointer;border-radius:50%;-webkit-tap-highlight-color:transparent}
 button:active{background:#ffffff15;transform:scale(.96)}
 .controls button{width:64px;height:64px;position:relative}
 .controls svg{width:36px;height:36px;stroke-width:1.5}
-.controls span{position:absolute;font:600 13px system-ui;top:24px}
-#toggle{background:#a4ebcd;color:#101714;width:80px;height:80px}
-#toggle svg{fill:currentColor;stroke:none}
-.volume{gap:8px;--fill:#e1e4e7;margin-inline:-8px}
+.controls span{position:absolute;font:600 13px Montserrat;top:24px}
+#toggle{width:80px;height:80px}
+#toggle svg{width:54px;height:54px;fill:currentColor;stroke:none}
+.volume{gap:8px;margin-inline:-8px}
 .volume svg{width:22px}
 @media(orientation:landscape) and (max-height:520px){
 main{width:min(96%,900px);display:grid;grid-template-columns:40% 1fr;column-gap:28px}
-header{grid-column:1/-1;height:52px}figure{max-height:40vh}
-fieldset{grid-column:2;grid-row:2/5;margin:0}h1{margin:12px 0 4px;font-size:20px}
+header{position:static;grid-column:1/-1;height:52px}figure{max-height:40vh;margin:0;border-radius:6px}
+fieldset{grid-column:2;grid-row:2/5;margin:0}h1,h1.long{margin:12px 0 4px;font-size:18px}
 .controls{margin:8px auto}#toggle{width:64px;height:64px}}
 </style>
 <main>
-<header><strong>Sabuflix</strong><small><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></svg><span id="link">Conectando…</span></small></header>
+<header><strong><svg viewBox="0 0 28 28" aria-hidden="true">
+<path stroke-width="2.1" d="M21 8.5C19.3 6.5 16.8 5.2 14 5.2C9.1 5.2 5.2 9.1 5.2 14C5.2 18.9 9.1 22.8 14 22.8C17.2 22.8 20 21.1 21.6 18.6"/>
+<path d="M10.8 11.4C10.8 10.1 12.1 9.2 14 9.2C15.8 9.2 17 10 17 11.2C17 12.6 15.4 13.2 13.7 13.7C11.9 14.3 10.6 15 10.6 16.6C10.6 18 12 18.8 14 18.8C15.9 18.8 17.2 17.9 17.3 16.5"/>
+</svg>SABUFLIX</strong><small><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></svg><span id="link">Conectando…</span></small></header>
 <figure><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 4v16M18 4v16M2 9h4m12 0h4M2 15h4m12 0h4"/></svg><img hidden alt=""></figure>
 <h1>Controle remoto</h1>
 <p role="status">Aguardando o player…</p>
@@ -85,6 +92,7 @@ function render(s){
  q('fieldset').disabled=false;
  q('#link').textContent='Windows';
  q('h1').textContent=s.title;
+ q('h1').classList.toggle('long',s.title.length>16);
  if(/^https:\/\//i.test(s.art)&&art.getAttribute('src')!==s.art)art.src=s.art;
  statusLine.textContent=s.playing?'Em reprodução':'Pausado';
  q('#toggle').ariaLabel=s.playing?'Pausar':'Reproduzir';
