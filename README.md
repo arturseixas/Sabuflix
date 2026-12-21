@@ -1,21 +1,32 @@
 # Sabuflix
 
-App de streaming de cinema cult em Flutter.
+O Sabuflix é um aplicativo de cinema cult feito em Flutter. Nesta versão do catálogo, o botão “Assistir” abre o trailer no YouTube. Os filmes e episódios completos ficam fora do protótipo.
 
-**Baixar o APK mais recente:**
-https://github.com/arturseixas/sabuflix/releases/latest/download/sabuflix.apk
+[Baixar o APK mais recente para Android](https://github.com/arturseixas/sabuflix/releases/latest/download/sabuflix.apk)
 
-## O que tem
+## Como escolher o que ver
 
-- **Início** — destaque rotativo dos filmes em alta e fileiras de Populares, Aclamados,
-  Novidades do ano, Séries e gêneros.
-- **Coleção** — catálogo completo com Filmes/Séries, ordenação (Populares, Aclamados, Por ano) e gênero.
-- **Buscar** — busca de filmes e séries.
-- **Detalhes** — sinopse, direção e elenco, nota IMDb, temporadas e episódios, trailers e semelhantes.
-- **Minha Lista** e "Continuar explorando", salvos no aparelho.
-- "Assistir" abre o trailer no app do YouTube. O catálogo inclui apenas metadados.
+Se você já sabe o nome do filme ou da série, vá em **Buscar**. Se ainda está escolhendo, o Início mostra o que está em alta, os títulos mais aclamados e as novidades do ano. Em **Coleção**, você pode filtrar por gênero, separar filmes de séries e ordenar por popularidade, avaliação ou ano.
 
-## Estrutura
+Na página de cada título, você encontra a sinopse, a direção, o elenco, a nota do IMDb e sugestões de títulos parecidos. Nas séries, os episódios ficam organizados por temporada.
+
+O app guarda no aparelho os títulos que você salvou em **Minha Lista**. Para voltar a uma página que abriu há pouco, procure **Continuar explorando**.
+
+## Desenvolvimento
+
+Com o Flutter instalado e um aparelho ou emulador conectado, rode os comandos na raiz do projeto.
+
+```bash
+flutter pub get
+flutter analyze && flutter test
+flutter run
+```
+
+Para gerar o APK, execute `flutter build apk --release`. O arquivo fica em `build/app/outputs/flutter-apk/app-release.apk`.
+
+O fluxo [apk.yml](.github/workflows/apk.yml) compila o APK e publica o arquivo em Releases. Alterações apenas em Markdown não disparam essa compilação.
+
+### Estrutura do projeto
 
 ```
 lib/
@@ -26,23 +37,11 @@ lib/
 test/        testes do catálogo com respostas simuladas
 ```
 
-## Desenvolvimento
+### Assinatura do APK
 
-```bash
-flutter pub get
-flutter analyze && flutter test
-flutter run                 # celular conectado ou emulador
-flutter build apk --release # gera build/app/outputs/flutter-apk/app-release.apk
-```
+O protótipo usa a chave de desenvolvimento `android/app/sabuflix-dev.jks` (senha `sabuflix-dev`). Com a mesma assinatura, você pode instalar uma atualização sobre a versão anterior.
 
-O workflow `.github/workflows/apk.yml` compila e publica o APK em **Releases** a cada push.
-
-## Assinatura
-
-Os APKs do protótipo são assinados com `android/app/sabuflix-dev.jks` (senha `sabuflix-dev`),
-que fica no repositório para que cada build nova instale por cima da anterior.
-**Antes de distribuir publicamente**, gere uma chave de produção e crie `android/key.properties`
-(fica fora do git):
+Antes de distribuir o app publicamente, gere uma chave de produção. Salve a configuração abaixo em `android/key.properties` e mantenha esse arquivo fora do Git.
 
 ```properties
 storeFile=/caminho/para/sabuflix-release.jks
