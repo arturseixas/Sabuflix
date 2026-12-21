@@ -6,7 +6,6 @@ import 'package:sabuflix/data/downloads.dart';
 import 'package:sabuflix/data/models.dart';
 import 'package:sabuflix/data/playback.dart';
 import 'package:sabuflix/data/streams.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 class _Playback extends Playback {
   _Playback(this.sub);
@@ -27,7 +26,6 @@ Future<void> main() async {
   }
   try {
     check(Platform.environment['GITHUB_ACTIONS'] == 'true', 'Windows CI');
-    SharedPreferences.setMockInitialValues({});
     const episode = Episode(id: 'tt1:1:2', season: 1, number: 2, title: 'Teste');
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final bytes = Uint8List.fromList(List.generate(131072, (i) => i % 251));

@@ -7,5 +7,4 @@ void main() {
   test('nome de episódio válido no Windows', () {
     expect(windowsVideoName('A: B / C?', episode, 'sx1', '.mp4'), 'Sabuflix - A B C T1E2 [sx1].mp4');
   });
-
 }
