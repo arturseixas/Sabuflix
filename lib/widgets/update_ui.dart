@@ -40,6 +40,7 @@ class _UpdateCheckerState extends State<UpdateChecker> {
     if (_showing || !mounted || !updater.enabled) return;
     await updater.check();
     if (!mounted || !await updater.shouldPrompt() || !mounted) return;
+    if (_showing) return;
     _showing = true;
     await showUpdateSheet(context);
     _showing = false;
@@ -130,7 +131,9 @@ class _UpdateSheetState extends State<_UpdateSheet> {
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    progress >= 1 ? 'Abrindo o instalador…' : 'Baixando… ${(progress * 100).floor()}%',
+                    progress >= 1
+                        ? (Updater.instance.isWindows ? 'Verificando o instalador…' : 'Abrindo o instalador…')
+                        : 'Baixando… ${(progress * 100).floor()}%',
                     textAlign: TextAlign.center,
                     style: Sx.ui(size: 12.5, color: Sx.textSecondary),
                   ),
@@ -152,13 +155,17 @@ class _UpdateSheetState extends State<_UpdateSheet> {
                     const SizedBox(height: 12),
                   ],
                   SxButton(label: 'Atualizar', icon: Icons.system_update_rounded, expand: true, onTap: _install),
+                  if (Updater.instance.isWindows) ...[
+                    const SizedBox(height: 8),
+                    Text('O Sabuflix fecha ao abrir o instalador.', style: Sx.prose(size: 12, color: Sx.textSecondary)),
+                  ],
                   const SizedBox(height: 10),
                   if (error != null)
                     SxButton(
                       label: 'Baixar pelo navegador',
                       kind: SxButtonKind.outline,
                       expand: true,
-                      onTap: () => launchUrl(Uri.parse(u.apkUrl), mode: LaunchMode.externalApplication),
+                      onTap: () => launchUrl(Uri.parse(u.url), mode: LaunchMode.externalApplication),
                     )
                   else
                     SxButton(
@@ -200,7 +207,9 @@ class _AppVersionFooterState extends State<AppVersionFooter> {
     if (!mounted) return;
     setState(() {
       _checking = false;
-      _message = u == null ? 'Você está na versão mais recente.' : null;
+      _message = updater.checkFailed
+          ? 'Não foi possível consultar as atualizações.'
+          : u == null ? 'Você está na versão mais recente.' : null;
     });
     if (u != null) await showUpdateSheet(context);
   }

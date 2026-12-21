@@ -22,6 +22,7 @@ Map<String, dynamic> release(int build, {String body = '', bool apk = true}) => 
 
 Updater updater(int current, Map<String, dynamic> latest, {List<Uri>? calls}) => Updater(
   currentBuild: current,
+  windows: false,
   client: MockClient((req) async {
     calls?.add(req.url);
     return http.Response(jsonEncode(latest), 200, headers: {'content-type': 'application/json; charset=utf-8'});
@@ -36,12 +37,45 @@ void main() {
     final u = updater(7, release(8), calls: calls);
     final found = await u.check();
     expect(found!.build, 8);
-    expect(found.apkUrl, endsWith('/build-8/sabuflix.apk'));
+    expect(found.url, endsWith('/build-8/sabuflix.apk'));
     expect(found.sizeBytes, 79045698);
     expect(calls.single.toString(), 'https://api.github.com/repos/arturseixas/sabuflix/releases/latest');
 
     expect(await updater(8, release(8)).check(), isNull);
     expect(await updater(9, release(8)).check(), isNull);
+  });
+
+  test('Windows escolhe a maior build elegível e mantém o canal Android separado', () async {
+    Map<String, dynamic> windows(int build, {bool valid = true, bool prerelease = false}) => {
+      'tag_name': 'windows-$build',
+      'prerelease': prerelease,
+      'body': 'Melhorias no player',
+      'assets': [{
+        'name': Updater.windowsInstaller,
+        'browser_download_url':
+            'https://github.com/arturseixas/Sabuflix/releases/download/windows-$build/${Updater.windowsInstaller}',
+        'digest': valid ? 'sha256:${'a' * 64}' : null,
+      }],
+    };
+
+    final u = Updater(
+      windows: true,
+      currentBuild: 4,
+      client: MockClient((request) async {
+        expect(request.url.path, '/repos/arturseixas/sabuflix/releases');
+        return http.Response(jsonEncode([
+          release(50), windows(8, valid: false), windows(7, prerelease: true), windows(5), windows(6),
+        ]), 200);
+      }),
+    );
+    final found = await u.check();
+    expect(found?.build, 6);
+    expect(found?.notes, 'Melhorias no player');
+    expect(found?.digest, 'sha256:${'a' * 64}');
+    expect(AppUpdate.fromRelease(windows(8)), isNull);
+    final spoofed = windows(9);
+    (spoofed['assets'] as List).single['browser_download_url'] = 'https://example.com/Sabuflix-Setup-x64.exe';
+    expect(AppUpdate.fromRelease(spoofed, windows: true), isNull);
   });
 
   test('build de desenvolvimento (sem número) nunca procura', () async {

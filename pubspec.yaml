@@ -44,6 +44,7 @@ dependencies:
   media_kit_video: ^2.0.1
   media_kit_libs_video: ^1.0.7
   background_downloader: ^9.8.0
+  crypto: ^3.0.8
   path_provider: ^2.1.6
   xml: ^7.2.0
   multicast_dns: ^0.3.3+1

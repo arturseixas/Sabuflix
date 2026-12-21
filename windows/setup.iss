@@ -1,7 +1,11 @@
+#ifndef WindowsBuild
+#define WindowsBuild "0"
+#endif
+
 [Setup]
 AppId=Sabuflix.Desktop
 AppName=Sabuflix
-AppVersion=0.1.0
+AppVersion=0.1.{#WindowsBuild}
 DefaultDirName={localappdata}\Programs\Sabuflix
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible

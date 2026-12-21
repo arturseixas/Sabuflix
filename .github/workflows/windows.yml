@@ -3,6 +3,11 @@ on:
   push:
     branches: ['build/windows-16']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publicar o instalador no canal de atualizações do Windows
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -16,19 +21,19 @@ jobs:
           channel: stable
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
-      - run: flutter test test/weekly_remote_test.dart test/recommend_test.dart test/downloads_test.dart test/windows_download_test.dart
+      - run: flutter test test/weekly_remote_test.dart test/recommend_test.dart test/downloads_test.dart test/windows_download_test.dart test/updates_test.dart
       - uses: actions/upload-artifact@v4
         with:
           name: dependencies
           path: pubspec.lock
-      - run: flutter build windows --release
+      - run: flutter build windows --release --dart-define=BUILD_NUMBER=${{ github.run_number }}
       - name: Package installer
         shell: pwsh
         run: |
           $crt = Get-ChildItem 'C:\Program Files\Microsoft Visual Studio\2022\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT' -Directory | Sort-Object FullName | Select-Object -Last 1
           if (!$crt) { throw 'Missing VC runtime' }
           Copy-Item "$crt\*.dll" build\windows\x64\runner\Release
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" windows\setup.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DWindowsBuild=$env:GITHUB_RUN_NUMBER" windows\setup.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $p = Start-Process .\Sabuflix-Setup-x64.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
           if ($p.ExitCode) { exit $p.ExitCode }
@@ -48,3 +53,22 @@ jobs:
           name: Sabuflix-Windows
           path: Sabuflix-Setup-x64.exe
           if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/build/windows-16'
+    needs: installer
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Sabuflix-Windows
+      - name: Publicar atualização do Windows
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "windows-$GITHUB_RUN_NUMBER" Sabuflix-Setup-x64.exe \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "Sabuflix Windows · build $GITHUB_RUN_NUMBER" \
+            --notes-from-tag
