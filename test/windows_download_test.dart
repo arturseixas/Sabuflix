@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:sabuflix/data/downloads.dart';
@@ -36,7 +37,18 @@ void main() {
   });
 
   test('Windows baixa o episódio e a legenda, encontra offline e apaga os dois', () async {
-    TestWidgetsFlutterBinding.ensureInitialized();
+    final messenger = TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('dev.fluttercommunity.plus/connectivity'), (_) async => ['wifi'],
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('dev.fluttercommunity.plus/connectivity_status'), (_) async => null,
+    );
+    final events = <String>[];
+    messenger.setMockMethodCallHandler(const MethodChannel('sabuflix/downloads'), (call) async {
+      events.add(call.method);
+      return null;
+    });
     final previous = HttpOverrides.current;
     HttpOverrides.global = null;
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
@@ -79,6 +91,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
     expect(item.state, DownloadState.done);
+    expect(events, ['active', 'idle']);
     expect(await start(), same(item));
     expect(downloads.playable(episode.id), same(item));
     final video = File(downloads.filePath(item)!);

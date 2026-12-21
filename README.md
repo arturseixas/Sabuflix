@@ -28,6 +28,14 @@ No player, clique no ícone de janela flutuante para manter o vídeo sobre os ou
 
 Fechar o aviso mantém o controle ativo. Quem tiver o código e acesso à rede poderá controlar o vídeo até você escolher **Desconectar** ou sair do player.
 
+### Como baixar no Windows
+
+Clique em **Baixar** na página de um filme ou no ícone de download ao lado de um episódio. Escolha a versão pelo tamanho e pela qualidade. O Sabuflix baixa até dois vídeos por vez e deixa os demais na fila.
+
+Na aba **Downloads**, você pode pausar, retomar ou cancelar uma transferência. Quando o vídeo estiver pronto, clique nele para assistir sem internet. O botão **Abrir pasta** mostra os vídeos e as legendas disponíveis em `Documentos\downloads`.
+
+Para continuar baixando em segundo plano, minimize o Sabuflix. Se clicar em fechar durante uma transferência, escolha **Sim** para minimizar. Encerrar o aplicativo interrompe os downloads.
+
 ### Como assistir sem internet no Android
 
 As opções de download aparecem do menor arquivo para o maior. O app confere os tamanhos no servidor e descarta links inativos, páginas da web e vídeos em HLS. O download continua em segundo plano mesmo se você fechar o app. Acompanhe o progresso pela notificação e abra **Downloads** para assistir com a legenda em português quando disponível.
