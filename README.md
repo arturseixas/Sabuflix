@@ -1,7 +1,6 @@
 # Sabuflix
 
-App de streaming de cinema cult em Flutter, com catálogo vindo do addon
-[Cinemeta](https://v3-cinemeta.strem.io/manifest.json) (protocolo de addons do Stremio).
+App de streaming de cinema cult em Flutter.
 
 **Baixar o APK mais recente:**
 https://github.com/arturseixas/sabuflix/releases/latest/download/sabuflix.apk
@@ -11,20 +10,20 @@ https://github.com/arturseixas/sabuflix/releases/latest/download/sabuflix.apk
 - **Início** — destaque rotativo dos filmes em alta e fileiras de Populares, Aclamados,
   Novidades do ano, Séries e gêneros.
 - **Coleção** — catálogo completo com Filmes/Séries, ordenação (Populares, Aclamados, Por ano) e gênero.
-- **Buscar** — busca de filmes e séries no Cinemeta.
+- **Buscar** — busca de filmes e séries.
 - **Detalhes** — sinopse, direção e elenco, nota IMDb, temporadas e episódios, trailers e semelhantes.
 - **Minha Lista** e "Continuar explorando", salvos no aparelho.
-- "Assistir" abre o trailer no app do YouTube. O Cinemeta fornece só metadados, não os filmes.
+- "Assistir" abre o trailer no app do YouTube. O catálogo inclui apenas metadados.
 
 ## Estrutura
 
 ```
 lib/
   core/      tema (cores e tipografia), tradução de gêneros
-  data/      cliente Cinemeta, modelos, Minha Lista
+  data/      catálogo, modelos, Minha Lista
   screens/   Início, Coleção, Buscar, Minha Lista, Detalhes, navegação
   widgets/   componentes (botões, capas, fileiras)
-test/        testes do cliente Cinemeta com respostas simuladas
+test/        testes do catálogo com respostas simuladas
 ```
 
 ## Desenvolvimento
