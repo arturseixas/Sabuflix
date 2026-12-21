@@ -5,7 +5,7 @@ name: APK Android
 #   https://github.com/arturseixas/sabuflix/releases/latest/download/sabuflix.apk
 on:
   push:
-    branches: ['**']
+    branches-ignore: ['build/windows-16']
     paths-ignore: ['**.md']
   workflow_dispatch:
 

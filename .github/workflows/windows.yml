@@ -1,0 +1,34 @@
+name: Windows EXE
+on:
+  push:
+    branches: ['build/windows-16']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: Package installer
+        shell: pwsh
+        run: |
+          $crt = Get-ChildItem 'C:\Program Files\Microsoft Visual Studio\2022\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT' -Directory | Sort-Object FullName | Select-Object -Last 1
+          if (!$crt) { throw 'Missing VC runtime' }
+          Copy-Item "$crt\*.dll" build\windows\x64\runner\Release
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" windows\setup.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $p = Start-Process .\Sabuflix-Setup-x64.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($p.ExitCode) { exit $p.ExitCode }
+          Get-Item "$env:LOCALAPPDATA\Programs\Sabuflix\sabuflix.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sabuflix-Windows
+          path: Sabuflix-Setup-x64.exe
+          if-no-files-found: error
