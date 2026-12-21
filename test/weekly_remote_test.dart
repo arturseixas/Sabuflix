@@ -25,6 +25,7 @@ void main() {
       commands.add(action);
     });
     addTearDown(remote.close);
+    remote.snapshot = () => {'title': 'Teste'};
     final client = HttpClient();
     addTearDown(() => client.close(force: true));
     final uri = Uri.parse(remote.url);
@@ -39,6 +40,11 @@ void main() {
     expect(await send('toggle', 'invalid'), 403);
     expect(await send('invalid', uri.fragment), 403);
     expect(await send('toggle', uri.fragment), 204);
-    expect(commands, ['toggle']);
+    expect(await send('state', 'invalid'), 403);
+    expect(await send('state', uri.fragment), 200);
+    expect(await send('seek/25', uri.fragment), 204);
+    expect(await send('volume/60', uri.fragment), 204);
+    expect(await send('seek/invalid', uri.fragment), 403);
+    expect(commands, ['toggle', 'seek/25', 'volume/60']);
   });
 }

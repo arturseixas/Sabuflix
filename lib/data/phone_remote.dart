@@ -2,7 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'remote_page.dart';
+
 class PhoneRemote {
+  Map<String, Object> Function()? snapshot;
+  static final _slider = RegExp(r'^(seek|volume)/([0-9]{1,8})$');
   PhoneRemote._(this._server, this.url);
   final HttpServer _server;
   final String url;
@@ -37,17 +41,24 @@ class PhoneRemote {
       final res = req.response;
       try {
         res.headers.set('Cache-Control', 'no-store');
-        res.headers.set('Content-Security-Policy', "frame-ancestors 'none'; default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'");
+        res.headers.set('Content-Security-Policy', "frame-ancestors 'none'; default-src 'self'; img-src https:; style-src 'unsafe-inline'; script-src 'unsafe-inline'");
         final action = req.uri.path.substring(1);
         if (req.method == 'GET' && req.uri.path == '/') {
           res.headers.contentType = ContentType.html;
-          res.write(_page);
+          res.write(remotePage);
         } else if (!remote._closed && req.method == 'POST' &&
             req.headers['origin']?.single == origin &&
-            req.headers['authorization']?.single == 'Bearer $token' &&
-            const {'toggle', 'back', 'next', 'down', 'up'}.contains(action)) {
-          await command(action);
-          res.statusCode = 204;
+            req.headers['authorization']?.single == 'Bearer $token') {
+          if (action == 'state' && remote.snapshot != null) {
+            res.headers.contentType = ContentType.json;
+            res.write(jsonEncode(remote.snapshot!()));
+          } else if (const {'toggle', 'back', 'next', 'down', 'up'}.contains(action) ||
+              _slider.hasMatch(action)) {
+            await command(action);
+            res.statusCode = 204;
+          } else {
+            res.statusCode = 403;
+          }
         } else {
           res.statusCode = 403;
         }
@@ -61,27 +72,3 @@ class PhoneRemote {
   }
 }
 
-const _page = '''
-<!doctype html><html lang="pt-BR"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sabuflix • Controle</title>
-<style>
-body{background:#101014;color:#fff;font:17px system-ui;margin:12vh auto;text-align:center;max-width:420px}
-h1{letter-spacing:-1px}button{background:#26262e;color:white;border:none;border-radius:22px;font:inherit;width:43%;padding:26px 0;margin:6px}
-button:first-of-type{background:#fff;color:#111;width:90%;font-weight:bold}
-button:active{opacity:.65}p{color:#ccc}
-</style><h1>Sabuflix</h1><p>Controle remoto</p>
-<button id="toggle">▶  Reproduzir / Pausar</button>
-<button id="back">−10 s</button><button id="next">+10 s</button>
-<button id="down">Volume −</button><button id="up">Volume +</button>
-<p role="status"></p>
-<script>
-for(const b of document.querySelectorAll('button')) b.onclick=async()=>{
- const status=document.querySelector('[role=status]');
- try{
- const r=await fetch('/'+b.id,{method:'POST',headers:{Authorization:'Bearer '+location.hash.slice(1)}});
- status.textContent=r.ok?'Comando enviado':'Leia o QR Code novamente';
- }catch{status.textContent='Confira o Wi-Fi e o player'}
-}
-</script></html>
-''';

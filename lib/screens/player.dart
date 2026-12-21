@@ -78,6 +78,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _command(String action) async {
     if (!mounted) return;
     final state = _player.state;
+    if (action.startsWith('seek/')) {
+      final seconds = int.parse(action.split('/').last).clamp(0, state.duration.inSeconds);
+      await _player.seek(Duration(seconds: seconds.toInt()));
+      return;
+    }
+    if (action.startsWith('volume/')) {
+      await _player.setVolume(double.parse(action.split('/').last).clamp(0, 100).toDouble());
+      return;
+    }
     switch (action) {
       case 'toggle':
         await _player.playOrPause();
@@ -100,27 +109,61 @@ class _PlayerScreenState extends State<PlayerScreen> {
         remote.close();
         return;
       }
+      remote.snapshot = () {
+        final state = _player.state;
+        return {
+          'title': _title,
+          'art': widget.meta.backgroundUrl,
+          'playing': state.playing,
+          'position': state.position.inSeconds,
+          'duration': state.duration.inSeconds,
+          'volume': state.volume.round(),
+        };
+      };
       setState(() => _remote = remote);
       await showDialog<void>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Controle pelo celular'),
-          content: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const Text('Na mesma rede Wi-Fi de confiança, leia o código com a câmera do celular.'),
-              const SizedBox(height: 14),
-              QrImageView(data: remote.url, size: 200, backgroundColor: Colors.white),
-              const Text('Quem tiver o código pode controlar este vídeo até você desconectar ou sair do player.'),
-            ]),
+        builder: (ctx) => Dialog(
+          backgroundColor: const Color(0xff161719),
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          insetPadding: const EdgeInsets.all(16),
+          child: SizedBox(
+            width: 376,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(24, 16, 24, 20),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Row(children: [
+                  const Expanded(child: Text('Controle pelo celular',
+                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: Colors.white))),
+                  IconButton(tooltip: 'Fechar', onPressed: () => Navigator.pop(ctx),
+                      icon: const Icon(Icons.close, color: Colors.white70)),
+                ]),
+                const SizedBox(height: 12),
+                const Text('Conecte o celular ao mesmo Wi-Fi do computador e escaneie o código com a câmera.',
+                    style: TextStyle(color: Colors.white70, height: 1.4)),
+                const SizedBox(height: 24),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+                  child: QrImageView(data: remote.url, size: 196, backgroundColor: Colors.white),
+                ),
+                const SizedBox(height: 20),
+                const Text('Quem tiver o código pode controlar o vídeo. Use apenas em redes de confiança.',
+                    textAlign: TextAlign.center, style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.4)),
+                const SizedBox(height: 16),
+                SizedBox(width: double.infinity, height: 48, child: TextButton(
+                  style: TextButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.black),
+                  onPressed: () => Navigator.pop(ctx), child: const Text('Voltar ao vídeo'),
+                )),
+                TextButton(onPressed: () {
+                  remote.close();
+                  setState(() => _remote = null);
+                  Navigator.pop(ctx);
+                }, child: const Text('Desconectar', style: TextStyle(color: Colors.white70))),
+              ]),
+            ),
           ),
-          actions: [
-            TextButton(onPressed: () {
-              remote.close();
-              setState(() => _remote = null);
-              Navigator.pop(ctx);
-            }, child: const Text('Desconectar')),
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Fechar')),
-          ],
         ),
       );
     } catch (_) {
