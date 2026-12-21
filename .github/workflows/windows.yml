@@ -16,7 +16,7 @@ jobs:
           channel: stable
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
-      - run: flutter test test/weekly_remote_test.dart test/recommend_test.dart
+      - run: flutter test test/weekly_remote_test.dart test/recommend_test.dart test/downloads_test.dart test/windows_download_test.dart
       - uses: actions/upload-artifact@v4
         with:
           name: dependencies

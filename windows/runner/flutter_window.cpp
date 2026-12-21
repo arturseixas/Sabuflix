@@ -49,6 +49,14 @@ bool FlutterWindow::OnCreate() {
     }
     result->Success();
   });
+  flutter::MethodChannel<flutter::EncodableValue> downloads(
+      flutter_controller_->engine()->messenger(), "sabuflix/downloads",
+      &flutter::StandardMethodCodec::GetInstance());
+  downloads.SetMethodCallHandler([this](const auto& call, auto result) {
+    downloading_ = call.method_name() == "active";
+    SetWindowTextW(GetHandle(), downloading_ ? L"Sabuflix - Baixando" : L"Sabuflix");
+    result->Success();
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -75,6 +83,17 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_CLOSE && downloading_) {
+    const int choice = MessageBoxW(
+        hwnd, L"Minimizar o Sabuflix para continuar baixando?\n\n"
+              L"Se escolher N\u00e3o, o aplicativo vai fechar e interromper os downloads.",
+        L"Downloads em andamento", MB_YESNOCANCEL | MB_ICONQUESTION);
+    if (choice == IDYES) {
+      ShowWindow(hwnd, SW_MINIMIZE);
+      return 0;
+    }
+    if (choice != IDNO) return 0;
+  }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

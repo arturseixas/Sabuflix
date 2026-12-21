@@ -25,6 +25,7 @@ class FlutterWindow : public Win32Window {
  private:
   WINDOWPLACEMENT placement_{};
   bool mini_ = false;
+  bool downloading_ = false;
   // The project to run.
   flutter::DartProject project_;
 

@@ -30,7 +30,9 @@ Future<void> showDownloadSheet(BuildContext context, MetaPreview meta, {Episode?
     ?..hideCurrentSnackBar()
     ..showSnackBar(
       SnackBar(
-        content: Text('Baixando “${item.title}”.'),
+        content: Text(item.state == DownloadState.failed
+            ? 'Não foi possível iniciar o download de “${item.title}”.'
+            : 'Baixando “${item.title}”.'),
         action: SnackBarAction(label: 'Ver', textColor: Sx.textPrimary, onPressed: () => openDownloadsTab(context)),
       ),
     );

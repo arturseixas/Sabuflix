@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:background_downloader/background_downloader.dart' as bd;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -191,7 +192,7 @@ class DownloadItem {
   }
 }
 
-/// Downloads em segundo plano (continuam com o app fechado), salvos na pasta do app.
+/// No Windows, a janela pode ficar minimizada durante as transferências.
 class Downloads extends ChangeNotifier {
   Downloads({Playback? playback}) : _playback = playback ?? Playback.instance;
   static final instance = Downloads();
@@ -208,6 +209,36 @@ class Downloads extends ChangeNotifier {
   String? _dir;
   bool _ready = false;
   Timer? _saveDebounce;
+  Future<void>? _initialization;
+  static const _window = MethodChannel('sabuflix/downloads');
+  bool get hasActive => _items.values.any((i) => i.isActive);
+  bool _reportedActive = false;
+
+  Future<void> _syncWindow() async {
+    final active = hasActive;
+    if (active == _reportedActive) return;
+    _reportedActive = active;
+    try {
+      await _window.invokeMethod<void>(active ? 'active' : 'idle');
+    } on PlatformException catch (e) {
+      debugPrint('Janela de downloads: $e');
+    } on MissingPluginException {
+      // Testes sem a janela nativa.
+    }
+  }
+
+  Future<bool> openFolder() async {
+    await init();
+    if (!Platform.isWindows || _dir == null) return false;
+    try {
+      final folder = await Directory(_dir!).create(recursive: true);
+      await Process.start('explorer.exe', [folder.absolute.path], mode: ProcessStartMode.detached);
+      return true;
+    } on IOException {
+      return false;
+    }
+  }
+
 
   List<DownloadItem> get items => _items.values.toList()..sort((a, b) => b.created.compareTo(a.created));
 
@@ -232,8 +263,8 @@ class Downloads extends ChangeNotifier {
     return path != null && File(path).existsSync() ? i : null;
   }
 
-  String? filePath(DownloadItem i) => _dir == null ? null : '$_dir/${i.fileName}';
-  String? subtitlePath(DownloadItem i) => _dir == null || i.subtitleFile == null ? null : '$_dir/${i.subtitleFile}';
+  String? filePath(DownloadItem i) => _dir == null ? null : '$_dir${Platform.pathSeparator}${i.fileName}';
+  String? subtitlePath(DownloadItem i) => _dir == null || i.subtitleFile == null ? null : '$_dir${Platform.pathSeparator}${i.subtitleFile}';
 
   /// Idioma da legenda baixada ("pob", "por", "eng"), tirado do nome do arquivo.
   String? subtitleLang(DownloadItem i) {
@@ -241,7 +272,9 @@ class Downloads extends ChangeNotifier {
     return parts != null && parts.length >= 3 ? parts[parts.length - 2] : null;
   }
 
-  Future<void> init() async {
+  Future<void> init() => _initialization ??= _initialize();
+
+  Future<void> _initialize() async {
     try {
       _prefs = await SharedPreferences.getInstance();
       final raw = jsonDecode(_prefs!.getString(_key) ?? '[]');
@@ -250,19 +283,31 @@ class Downloads extends ChangeNotifier {
           if (DownloadItem.fromJson(j) case final item?) _items[item.taskId] = item;
         }
       }
-      _dir = '${(await getApplicationDocumentsDirectory()).path}/$_folder';
+      final docs = await getApplicationDocumentsDirectory();
+      _dir = '${docs.path}${Platform.pathSeparator}$_folder';
+      if (Platform.isWindows) {
+        addListener(_syncWindow);
+        await Directory(_dir!).create(recursive: true);
+      }
       notifyListeners();
 
       final fd = bd.FileDownloader();
-      fd.configureNotification(
-        running: const bd.TaskNotification('Baixando', '{displayName}'),
-        complete: const bd.TaskNotification('Pronto para assistir', '{displayName}'),
-        error: const bd.TaskNotification('O download falhou', '{displayName}'),
-        paused: const bd.TaskNotification('Download pausado', '{displayName}'),
-        progressBar: true,
-      );
-      // Filmes passam de 9 minutos para baixar: roda como serviço em primeiro plano.
-      await fd.configure(androidConfig: [(bd.Config.runInForeground, bd.Config.always)]);
+      if (Platform.isWindows) {
+        await fd.configure(desktopConfig: [
+          (bd.Config.holdingQueue, (2, 2, 2)),
+          (bd.Config.tempFilePath, (await getTemporaryDirectory()).path),
+        ]);
+      } else {
+        fd.configureNotification(
+          running: const bd.TaskNotification('Baixando', '{displayName}'),
+          complete: const bd.TaskNotification('Pronto para assistir', '{displayName}'),
+          error: const bd.TaskNotification('O download falhou', '{displayName}'),
+          paused: const bd.TaskNotification('Download pausado', '{displayName}'),
+          progressBar: true,
+        );
+        // Filmes passam de 9 minutos para baixar: roda como serviço em primeiro plano.
+        await fd.configure(androidConfig: [(bd.Config.runInForeground, bd.Config.always)]);
+      }
       fd.updates.listen(_onUpdate);
       await fd.start(autoCleanDatabase: true);
       _ready = true;
@@ -275,7 +320,15 @@ class Downloads extends ChangeNotifier {
   /// Acerta o estado do que mudou com o app fechado.
   Future<void> _reconcile() async {
     final db = bd.FileDownloader().database;
-    for (final item in _items.values.where((i) => !i.isDone).toList()) {
+    for (final item in _items.values.toList()) {
+      if (item.isDone) {
+        if (Platform.isWindows && !await File(filePath(item)!).exists()) {
+          item.state = DownloadState.failed;
+          item.progress = 0;
+          await db.deleteRecordWithId(item.taskId);
+        }
+        continue;
+      }
       final rec = await db.recordForId(item.taskId);
       if (rec != null) {
         _applyStatus(item, rec.status);
@@ -329,12 +382,13 @@ class Downloads extends ChangeNotifier {
     required DownloadOption option,
     required AudioMode mode,
   }) async {
+    await init();
     final videoId = episode?.id ?? meta.id;
     final existing = forVideo(videoId);
     if (existing != null && existing.state != DownloadState.failed) return existing;
     if (existing != null) await delete(existing);
 
-    await _askNotifications();
+    if (!Platform.isWindows) await _askNotifications();
     final s = option.source;
     final taskId = 'sx${DateTime.now().microsecondsSinceEpoch}';
     final ext =
@@ -351,7 +405,9 @@ class Downloads extends ChangeNotifier {
       mode: mode,
       url: s.url,
       headers: headers,
-      fileName: '$taskId$ext',
+      fileName: Platform.isWindows
+          ? windowsVideoName(meta.name, episode, taskId, ext)
+          : '$taskId$ext',
       quality: s.qualityLabel,
       audioLabel: s.audioLabel,
       created: DateTime.now(),
@@ -380,8 +436,9 @@ class Downloads extends ChangeNotifier {
               url: item.url,
               filename: item.fileName,
               headers: item.headers,
-              directory: _folder,
-              baseDirectory: bd.BaseDirectory.applicationDocuments,
+              directory: Platform.isWindows ? _dir! : _folder,
+              allowPause: true,
+              baseDirectory: Platform.isWindows ? bd.BaseDirectory.root : bd.BaseDirectory.applicationDocuments,
               group: _group,
               updates: bd.Updates.statusAndProgress,
               retries: 3,
@@ -419,9 +476,17 @@ class Downloads extends ChangeNotifier {
       final text = await SubtitleTexts.load(best.url);
       if (text == null) return;
       await Directory(_dir!).create(recursive: true);
-      final name = '${item.taskId}.${best.lang}.vtt';
+      if (!_items.containsKey(item.taskId)) return;
+      final stem = Platform.isWindows ? item.fileName.substring(0, item.fileName.lastIndexOf('.')) : item.taskId;
+      final lang = best.lang.replaceAll(RegExp('[^a-zA-Z0-9-]'), '');
+      final name = '$stem.$lang.vtt';
       await File('$_dir/$name').writeAsString(text);
+      if (!_items.containsKey(item.taskId)) {
+        await File('$_dir/$name').delete();
+        return;
+      }
       item.subtitleFile = name;
+      notifyListeners();
       _save();
     } catch (_) {}
   }
@@ -471,7 +536,7 @@ class Downloads extends ChangeNotifier {
   }
 
   void _saveSoon() {
-    _saveDebounce?.cancel();
+    if (_saveDebounce?.isActive == true) return;
     _saveDebounce = Timer(const Duration(seconds: 3), _save);
   }
 
@@ -479,4 +544,11 @@ class Downloads extends ChangeNotifier {
     _saveDebounce?.cancel();
     _prefs?.setString(_key, jsonEncode(_items.values.map((i) => i.toJson()).toList()));
   }
+}
+
+String windowsVideoName(String title, Episode? episode, String id, String extension) {
+  final clean = title.replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+  final name = String.fromCharCodes(clean.runes.take(56));
+  final suffix = episode == null ? '' : ' T${episode.season}E${episode.number}';
+  return 'Sabuflix - $name$suffix [$id]$extension';
 }

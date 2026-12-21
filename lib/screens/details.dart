@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -5,6 +7,7 @@ import '../core/genres.dart';
 import '../core/theme.dart';
 import '../data/cinemeta.dart';
 import '../data/library.dart';
+import '../data/downloads.dart';
 import '../data/models.dart';
 import '../data/playback.dart';
 import '../data/ratings.dart';
@@ -311,6 +314,29 @@ class _Header extends StatelessWidget {
             );
           },
         ),
+        if (Platform.isWindows && !meta.isSeries) ...[
+          const SizedBox(height: 12),
+          ListenableBuilder(
+            listenable: Downloads.instance,
+            builder: (context, _) {
+              final item = Downloads.instance.forVideo(meta.id);
+              final label = switch (item?.state) {
+                null || DownloadState.failed => 'Baixar',
+                DownloadState.done => 'Ver em Downloads',
+                DownloadState.paused => 'Download pausado',
+                DownloadState.queued => 'Na fila',
+                DownloadState.running => 'Baixando · ${(item!.progress * 100).floor()}%',
+              };
+              return SxButton(
+                label: label,
+                icon: item?.isDone == true ? Icons.download_done_rounded : Icons.download_rounded,
+                expand: true,
+                kind: SxButtonKind.outline,
+                onTap: () => showDownloadSheet(context, meta),
+              );
+            },
+          ),
+        ],
         const SizedBox(height: 12),
         Row(
           children: [
@@ -334,7 +360,7 @@ class _Header extends StatelessWidget {
               onTap: d == null ? null : () => _versions(context, d),
             ),
             const SizedBox(width: 8),
-            if (!meta.isSeries) ...[
+            if (!Platform.isWindows && !meta.isSeries) ...[
               DownloadIcon(videoId: meta.id, onTap: () => showDownloadSheet(context, meta)),
               const SizedBox(width: 8),
             ],

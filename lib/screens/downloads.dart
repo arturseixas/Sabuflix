@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -23,6 +25,36 @@ class DownloadsScreen extends StatelessWidget {
         return CustomScrollView(
           slivers: [
             const SliverToBoxAdapter(child: PageTitle('Downloads')),
+            if (Platform.isWindows)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                  child: Wrap(
+                    spacing: 16,
+                    runSpacing: 12,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      SxButton(
+                        label: 'Abrir pasta',
+                        icon: Icons.folder_open_rounded,
+                        kind: SxButtonKind.outline,
+                        onTap: () async {
+                          final ok = await Downloads.instance.openFolder();
+                          if (!ok && context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Não foi possível abrir a pasta de downloads.')),
+                            );
+                          }
+                        },
+                      ),
+                      Text(Downloads.instance.hasActive
+                          ? 'Você pode minimizar o Sabuflix enquanto baixa.'
+                          : 'Documentos / downloads',
+                          style: Sx.ui(color: Sx.textSecondary)),
+                    ],
+                  ),
+                ),
+              ),
             if (items.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
@@ -52,7 +84,7 @@ class DownloadsScreen extends StatelessWidget {
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
                     child: Text(
-                      '$used no aparelho',
+                      Platform.isWindows ? '$used no computador' : '$used no aparelho',
                       style: Sx.ui(size: 12.5, color: Sx.textSecondary, weight: FontWeight.w400),
                     ),
                   ),
@@ -78,6 +110,13 @@ class _DownloadTile extends StatelessWidget {
     final d = Downloads.instance;
     switch (item.state) {
       case DownloadState.done:
+        if (Platform.isWindows && d.playable(item.videoId) == null) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: const Text('Arquivo não encontrado no computador.'),
+            action: SnackBarAction(label: 'Baixar novamente', onPressed: () => d.retry(item)),
+          ));
+          return;
+        }
         openPlayer(context, item.meta, episode: item.asEpisode);
       case DownloadState.failed:
         d.retry(item);
@@ -135,7 +174,7 @@ class _DownloadTile extends StatelessWidget {
         if (i.speed > 0) '${i.speed.toStringAsFixed(1).replaceAll('.', ',')} MB/s',
       ].join(' · '),
       DownloadState.paused => 'Pausado · ${(i.progress * 100).floor()}%',
-      DownloadState.failed => 'Falhou · toque para tentar de novo',
+      DownloadState.failed => 'Falhou · tentar novamente',
     };
     final action = switch (i.state) {
       DownloadState.done => Icons.play_arrow_rounded,
@@ -211,6 +250,17 @@ class _DownloadTile extends StatelessWidget {
                 ],
               ),
             ),
+            if (Platform.isWindows && MediaQuery.sizeOf(context).width > 640)
+              IconButton(
+                tooltip: switch (i.state) {
+                  DownloadState.done => 'Assistir offline',
+                  DownloadState.failed => 'Tentar novamente',
+                  DownloadState.paused => 'Retomar',
+                  _ => 'Pausar',
+                },
+                onPressed: () => _open(context),
+                icon: Icon(action, color: Sx.textPrimary),
+              ),
             IconButton(
               tooltip: 'Opções',
               onPressed: () => _menu(context),
