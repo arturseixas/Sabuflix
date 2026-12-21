@@ -33,6 +33,16 @@ jobs:
           $p = Start-Process .\Sabuflix-Setup-x64.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
           if ($p.ExitCode) { exit $p.ExitCode }
           Get-Item "$env:LOCALAPPDATA\Programs\Sabuflix\sabuflix.exe"
+      - name: Testar download no Windows com servidor local
+        shell: pwsh
+        run: |
+          flutter build windows --release --target tool/windows_download_smoke.dart
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $app = Start-Process .\build\windows\x64\runner\Release\sabuflix.exe -PassThru
+          if (!$app.WaitForExit(60000)) { $app.Kill() }
+          $log = Get-Content "$env:TEMP\sabuflix-smoke.log"
+          $log
+          if ($app.ExitCode -ne 0 -or $log -notcontains 'Passed: true') { throw 'Download smoke test failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: Sabuflix-Windows
