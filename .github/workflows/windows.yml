@@ -8,6 +8,9 @@ on:
         description: Publicar o instalador no canal de atualizações do Windows
         type: boolean
         default: false
+      release_notes:
+        description: O que mudou nesta versão
+        type: string
 permissions:
   contents: read
 jobs:
@@ -61,14 +64,23 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: Sabuflix-Windows
       - name: Publicar atualização do Windows
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
+          if [[ -n "$RELEASE_NOTES" ]]; then
+            printf '%s\n' "$RELEASE_NOTES" > release-notes.txt
+          else
+            git log -1 --format=%B > release-notes.txt
+          fi
           gh release create "windows-$GITHUB_RUN_NUMBER" Sabuflix-Setup-x64.exe \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
             --title "Sabuflix Windows · build $GITHUB_RUN_NUMBER" \
-            --notes-from-tag
+            --notes-file release-notes.txt
