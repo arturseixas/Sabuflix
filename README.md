@@ -1,7 +1,6 @@
 # Sabuflix
 
-App de streaming de cinema cult em Flutter, com catálogo vindo do addon
-[Cinemeta](https://v3-cinemeta.strem.io/manifest.json) (protocolo de addons do Stremio).
+App de streaming de cinema cult em Flutter.
 
 **Baixar o APK mais recente:**
 https://github.com/arturseixas/sabuflix/releases/latest/download/sabuflix.apk
@@ -11,7 +10,7 @@ https://github.com/arturseixas/sabuflix/releases/latest/download/sabuflix.apk
 - **Início** — destaque rotativo dos filmes em alta e fileiras de Populares, Aclamados,
   Novidades do ano, Séries e gêneros.
 - **Coleção** — catálogo completo com Filmes/Séries, ordenação (Populares, Aclamados, Por ano) e gênero.
-- **Buscar** — busca de filmes e séries no Cinemeta.
+- **Buscar** — busca de filmes e séries.
 - **Detalhes** — sinopse, direção e elenco, nota IMDb, temporadas e episódios, trailers e semelhantes.
 - **Minha Lista** e "Continuar explorando", salvos no aparelho.
 - **Assistir** — player próprio em tela cheia (libmpv, via `media_kit`), com retomada de onde parou.
@@ -37,12 +36,9 @@ https://github.com/arturseixas/sabuflix/releases/latest/download/sabuflix.apk
   | Google TV / Chromecast | Google Cast (CASTV2, porta 8009) | sim (WebVTT) | sim | sim |
   | Samsung, LG e outras | DLNA / UPnP AVTransport | sim (SRT) | sim | sim |
 
-  A escolha de fonte considera o que cada TV toca (`StreamSource.tvAdjustment`): evita arquivo com
-  hindi + original (a TV tocaria o hindi), MKV/HEVC/DTS no Google TV e HLS por DLNA. Quando a fonte
-  exige cabeçalhos — e sempre no DLNA — o vídeo passa por uma ponte no celular (`CastRelay`,
-  servidor HTTP local com Range, HLS reescrito e legenda); aí o app precisa ficar aberto. Se a TV
-  não conseguir tocar uma fonte, a próxima entra sozinha. O celular vira controle remoto, e uma
-  barrinha "Na TV" fica acima da navegação.
+  O app escolhe uma versão compatível com a TV. Em alguns casos, como na transmissão
+  por DLNA, o vídeo passa pelo celular e o app precisa ficar aberto. O celular funciona
+  como controle remoto pela barra "Na TV", acima da navegação.
 
   Roku: Configurações > Sistema > Configurações avançadas do sistema > Controle por aplicativos
   móveis > Acesso à rede: Padrão.
@@ -65,55 +61,17 @@ https://github.com/arturseixas/sabuflix/releases/latest/download/sabuflix.apk
   "Excluir conta" apaga tudo na nuvem.
 - Trailers continuam abrindo no app do YouTube.
 
-## Fontes (addons do Stremio)
-
-O app fala o protocolo de addons do Stremio, mas esconde as fontes: o usuário só aperta "Assistir".
-
-| Papel | Addon | Endpoint |
-|---|---|---|
-| Catálogo e metadados | Cinemeta | `/catalog`, `/meta` |
-| Áudio original | HdHub | `/stream/{type}/{id}.json` |
-| Áudio original | PenguPlay | `/stream/{type}/{id}.json` (+ legendas) |
-| Áudio original | PlavioHD | `/stream/{type}/{id}.json` (+ legendas) |
-| Áudio original | Nuvibox | `/stream/{type}/{id}.json` |
-| Domínio público | Archive.org (extras como trailers filtrados) | `/stream/movie/{id}.json` |
-| Dublado (pt-BR) | FrostStream | `/stream/{type}/{id}.json` |
-| Legendas | OpenSubtitles PRO (pt-BR, pt-PT, inglês; sem IA), PenguPlay e PlavioHD de reserva | `/subtitles/{type}/{id}.json` |
-
-As URLs ficam em `lib/data/addons.dart` (`Addon.defaults`).
-
-### Leitor de fontes (`SourceRace`, em `lib/data/playback.dart`)
-
-Não trabalha em etapas ("busca tudo → ordena → testa → toca"): é uma corrida contínua.
-
-- **Antes do clique.** Ao abrir o app, as conexões com os addons já são abertas (e ficam vivas
-  por 2 min). Ao encostar o dedo num pôster, abrir a página de um título ou ver um destaque por
-  2 s, o plano de reprodução é montado e guardado por 4 min: o "Assistir" só abre o vídeo.
-- **Lista no aparelho.** As respostas dos addons ficam salvas (até 6 h para fontes). Reabrindo o
-  app, as fontes conhecidas entram na corrida antes de qualquer rede; as novas chegam por cima.
-- **Cada resposta entra na hora.** Cada addon que responde vira candidatas, e as 6 melhores são
-  testadas na hora (pedido de 2 bytes), mantendo até 12 testes em andamento. Link expirado ou
-  removido sai em ~0,3 s e o próximo entra.
-- **Decide assim que dá.** Uma fonte boa (1080p leve, áudio certo) que respondeu: decide na hora,
-  sem esperar addon lento. Só medianas: espera até ~1,8 s por uma melhor. Servidor que demora a
-  responder perde pontos (demora = buffer). Sem nada confirmado em 7 s, decide pela nota e segue
-  testando por trás.
-- **Depois da decisão.** O que chega atrasado vira reserva no mesmo plano, e as legendas também.
-  Se a fonte falhar, o player pula direto para a próxima já confirmada, do mesmo ponto.
-
-Medido aqui com os addons reais (filme): ~1,2 s a frio e ~0,4 s com o app reaberto.
-
 ## Estrutura
 
 ```
 lib/
   cast/      transmitir: descoberta (SSDP/mDNS), Roku, Google Cast, DLNA, ponte, sessão
   core/      tema (cores e tipografia), tradução de gêneros
-  data/      cliente Cinemeta, addons de fontes/legendas, escolha automática, Minha Lista,
+  data/      catálogo, legendas, reprodução, Minha Lista,
              recomendação, conta e sincronização (Supabase)
   screens/   Início, Coleção, Buscar, Minha Lista, Detalhes, Player, navegação
   widgets/   componentes (botões, capas, fileiras, Legendado/Dublado, versões)
-test/        testes com respostas simuladas (Cinemeta e addons de fontes)
+test/        testes com respostas simuladas
 ```
 
 ## Desenvolvimento
