@@ -1,35 +1,6 @@
 const $ = selector => document.querySelector(selector)
-const movies = [
-  ['0816692','Interestelar',2014],
-  ['1877830','Batman',2022],
-  ['3783958','La La Land',2016]
-]
 const screens = ['Início','Detalhes do filme','Coleção']
-let current = 0, slide = 0
-movies.forEach(([id,title],i)=>{
-  if(i){
-    const image = new Image()
-    image.hidden = true
-    image.alt = ''
-    image.src = id+'.webp'
-    $('.scene').append(image)
-  }
-  const dot = document.createElement('button')
-  dot.ariaLabel = title
-  dot.onclick = ()=>showMovie(i)
-  $('.dots').append(dot)
-})
-function showMovie(index){
-  current = (index+movies.length)%movies.length
-  movies.forEach((_,i)=>{
-    $('.scene').children[i].hidden = i!==current
-    $('.dots').children[i].setAttribute('aria-pressed',i===current)
-  })
-  const [,title,year] = movies[current]
-  $('.controls span').innerHTML = title+' <small>'+year+'</small>'
-}
-showMovie(0)
-document.querySelectorAll('.controls .film button').forEach((btn,i)=>btn.onclick=()=>showMovie(current+(i?1:-1)))
+let slide = 0
 const modal = $('dialog')
 screens.forEach((name,i)=>{
   const button = document.createElement('button')
@@ -85,6 +56,18 @@ async function updateDownloads(){
 function refreshDownloads(){
   updateDownloads().catch(()=>console.warn('Consulta de versões indisponível.'))
 }
-refreshDownloads()
+const initialDownloads = updateDownloads().catch(()=>{})
 window.addEventListener('pageshow',event=>{if(event.persisted) refreshDownloads()})
 document.addEventListener('visibilitychange',()=>{if(!document.hidden) refreshDownloads()})
+
+// Aguarda a primeira consulta se a pessoa tocar antes da resposta.
+document.querySelectorAll('.downloads a').forEach(button=>{
+  button.addEventListener('click',async event=>{
+    if(button.title || event.ctrlKey || event.metaKey) return
+    event.preventDefault()
+    button.setAttribute('aria-busy','true')
+    await initialDownloads
+    button.removeAttribute('aria-busy')
+    location.assign(button.href)
+  })
+})
