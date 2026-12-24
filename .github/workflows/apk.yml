@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   apk:
+    if: github.ref != 'refs/heads/release/android-17'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -68,3 +69,26 @@ jobs:
           name: sabuflix-apk-${{ github.run_number }}
           path: sabuflix.apk
 
+
+  publish_build_17:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/android-17'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: sabuflix-apk-17
+          run-id: 50862115682
+          github-token: ${{ github.token }}
+      - name: Verificar e publicar o APK da build 17
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo 'bb53889bafe9a51119e25139c41b53a8ed295212e9ac8e6f4d80a2ed82368405  sabuflix.apk' | sha256sum -c
+          sha256sum sabuflix.apk > sabuflix.apk.sha256
+          printf '%s\n' 'Nova curadoria semanal com recomendações baseadas no histórico e na lista de cada pessoa.' > release-notes.txt
+          gh release create build-17 sabuflix.apk sabuflix.apk.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target 67659677d08c658fe8e41f40d53937f1d0c718f2 \
+            --latest --title 'Sabuflix — build 17' --notes-file release-notes.txt
