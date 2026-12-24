@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sabuflix — Cinema para Windows e Android</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+<body>
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+<symbol id="next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+<symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+</svg>
+<main>
+<section id="inicio">
+<div class="scene"><img src="0816692.webp" alt=""></div>
+<header>
+<a class="brand" href="#inicio"><img src="icon.png" alt="">SABUFLIX</a>
+<nav><a href="#inicio">Início</a><a href="#telas">Telas do app</a><a href="https://github.com/arturseixas/Sabuflix">GitHub <svg><use href="#out"/></svg></a></nav>
+</header>
+<div class="intro">
+<div class="label">Sabuflix</div>
+<h1>O cinema,<br><em>do seu jeito.</em></h1>
+<p>Descubra filmes e séries, explore o catálogo e salve seus favoritos em uma lista só sua.</p>
+<div class="downloads">
+<a href="https://github.com/arturseixas/Sabuflix/releases"><svg viewBox="0 0 24 24"><path d="M1 3.8 10 2.6v8.6H1zm10.4-1.4L23 1v10.2H11.4zM1 12.6h9v8.7L1 20zm10.4 0H23V23l-11.6-1.5z"/></svg>Baixar para Windows</a>
+<a href="https://github.com/arturseixas/Sabuflix/releases"><svg viewBox="0 0 24 24"><path d="M1 18a11 11 0 0 1 5.6-9.5L4.5 4.7a.65.65 0 0 1 1.1-.6L7.8 8a11 11 0 0 1 8.4 0l2.2-3.9a.65.65 0 0 1 1.1.6l-2.1 3.8A11 11 0 0 1 23 18zm5-4.3a1 1 0 1 0 2 0 1 1 0 1 0-2 0m10 0a1 1 0 1 0 2 0 1 1 0 1 0-2 0" fill-rule="evenodd"/></svg>Baixar APK</a>
+</div>
+</div>
+<div class="controls">
+<div class="dots"></div>
+<div class="film"><span aria-live="polite"></span>
+<button aria-label="Filme anterior"><svg><use href="#next"/></svg></button>
+<button aria-label="Próximo filme"><svg><use href="#next"/></svg></button></div>
+</div>
+</section>
+<section id="telas">
+<div class="label">Telas do app</div>
+<h2>Por dentro do <em>Sabuflix</em></h2>
+<div class="gallery"></div>
+</section>
+</main>
+<footer><a href="#inicio">↑ Voltar ao início</a><a href="https://github.com/arturseixas/Sabuflix/releases">Todas as versões <svg><use href="#out"/></svg></a></footer>
+<dialog><button aria-label="Fechar">×</button><img alt=""><div class="film"><button aria-label="Tela anterior"><svg><use href="#next"/></svg></button><span aria-live="polite"></span><button aria-label="Próxima tela"><svg><use href="#next"/></svg></button></div></dialog>
+<script src="app.js"></script>
+</body></html>
