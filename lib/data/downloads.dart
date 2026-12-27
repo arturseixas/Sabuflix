@@ -15,9 +15,10 @@ import 'subtitles.dart';
 
 /// Uma versão que dá para baixar, já com o tamanho real conferido no servidor.
 class DownloadOption {
-  const DownloadOption({required this.source, this.sizeBytes});
+  const DownloadOption({required this.source, this.sizeBytes, this.acceptsRanges = false});
   final StreamSource source;
   final int? sizeBytes;
+  final bool acceptsRanges;
 
   String? get sizeLabel => formatBytes(sizeBytes);
 }
@@ -33,48 +34,74 @@ String? formatBytes(int? bytes) {
 /// mais rápido e menos espaço). Tira o que não é arquivo (HLS), links mortos e
 /// gravações de cinema, e junta o mesmo arquivo servido por sites diferentes.
 /// Retorna também se o modo Dublado ficou sem opções (e caiu no original).
-Future<(List<DownloadOption>, bool)> downloadOptions(Playback playback, String type, String id, AudioMode mode) async {
-  // Para baixar vale esperar um pouco mais pelos addons lentos: o tamanho importa.
-  final (all, _) = await playback.fetchAll(type, id, patience: const Duration(seconds: 15));
-  final usable = all.where((s) => !s.isAdaptive && !s.camRip).toList();
-  final dubbed = usable.where((s) => s.fromDubbedAddon || s.hasPortugueseAudio).toList();
-  // Sem dublagem estrangeira nem legenda fixa em outra língua: o menor arquivo
-  // costuma ser justamente uma dessas, e não é o que o usuário quer.
-  final original = usable.where((s) => s.suitsSubbed()).toList();
-
-  var dubbedMissing = false;
-  List<StreamSource> pool;
-  if (mode == AudioMode.dublado) {
-    dubbedMissing = dubbed.isEmpty;
-    pool = dubbed.isEmpty ? original : dubbed;
-  } else {
-    pool = original;
-  }
-
-  final candidates = pool.take(24).toList();
-  final checks = await Future.wait(
-    candidates.map((s) => playback.client.inspect(s, timeout: const Duration(seconds: 10))),
+Future<(List<DownloadOption>, bool)> downloadOptions(
+  Playback playback,
+  String type,
+  String id,
+  AudioMode mode, {
+  void Function(List<DownloadOption>, bool)? onOptions,
+}) async {
+  final dubbed = mode == AudioMode.dublado;
+  final (all, _) = await playback.fetchAll(
+    type, id,
+    patience: Duration(seconds: dubbed ? 8 : 4),
+    deadline: const Duration(seconds: 18),
   );
-  final options = <DownloadOption>[];
-  final seen = <String>{};
-  for (var i = 0; i < candidates.length; i++) {
-    final c = checks[i];
-    if (!c.ok || c.hls) continue;
-    final s = candidates[i];
-    final size = c.sizeBytes ?? s.sizeBytes;
-    // Mesmo arquivo em dois sites: fica só o primeiro.
-    if (size != null && !seen.add('${s.height}-${(size / (1 << 20)).round()}')) continue;
-    options.add(DownloadOption(source: s, sizeBytes: size));
+  final usable = all.where((s) => !s.isAdaptive && !s.camRip);
+  final original = usable.where((s) => s.suitsSubbed());
+  if (dubbed) {
+    final versions = await _checkDownloadOptions(
+      playback,
+      usable.where((s) => s.fromDubbedAddon || s.hasPortugueseAudio),
+      onOptions: (options) => onOptions?.call(options, false),
+    );
+    if (versions.isNotEmpty) return (versions, false);
   }
-  final indexed = options.asMap().entries.toList()
-    ..sort((a, b) {
-      final sa = a.value.sizeBytes, sb = b.value.sizeBytes;
-      if (sa != null && sb != null && sa != sb) return sa.compareTo(sb);
-      if (sa == null && sb != null) return 1; // tamanho desconhecido vai para o fim
-      if (sa != null && sb == null) return -1;
-      return a.key.compareTo(b.key);
-    });
-  return (indexed.map((e) => e.value).toList(), dubbedMissing);
+  final versions = await _checkDownloadOptions(
+    playback, original,
+    onOptions: (options) => onOptions?.call(options, dubbed),
+  );
+  return (versions, dubbed);
+}
+
+Future<List<DownloadOption>> _checkDownloadOptions(
+  Playback playback,
+  Iterable<StreamSource> pool, {
+  required void Function(List<DownloadOption>) onOptions,
+}) async {
+  final candidates = pool.take(24).toList();
+  final checked = List<DownloadOption?>.filled(candidates.length, null);
+
+  List<DownloadOption> results() {
+    final seen = <String>{};
+    final indexed = checked.asMap().entries.where((entry) {
+      final option = entry.value;
+      if (option == null) return false;
+      final size = option.sizeBytes;
+      return size == null || seen.add('${option.source.height}-${(size / (1 << 20)).round()}');
+    }).toList()
+      ..sort((a, b) {
+        final sa = a.value!.sizeBytes, sb = b.value!.sizeBytes;
+        if (sa != null && sb != null && sa != sb) return sa.compareTo(sb);
+        if (sa == null && sb != null) return 1;
+        if (sa != null && sb == null) return -1;
+        return a.key.compareTo(b.key);
+      });
+    return [for (final entry in indexed) entry.value!];
+  }
+
+  await Future.wait(candidates.indexed.map((entry) async {
+    final (index, source) = entry;
+    final check = await playback.client.inspect(source, timeout: const Duration(seconds: 8));
+    if (!check.ok || check.hls) return;
+    checked[index] = DownloadOption(
+      source: source,
+      sizeBytes: check.sizeBytes ?? source.sizeBytes,
+      acceptsRanges: check.acceptsRanges,
+    );
+    onOptions(results());
+  }));
+  return results();
 }
 
 enum DownloadState { queued, running, paused, done, failed }
@@ -97,6 +124,7 @@ class DownloadItem {
     this.episodeTitle,
     this.episodeThumb,
     this.sizeBytes,
+    this.parallelBytes,
     this.subtitleFile,
     this.state = DownloadState.queued,
     this.progress = 0,
@@ -119,6 +147,10 @@ class DownloadItem {
   final String? episodeTitle;
   final String? episodeThumb;
   int? sizeBytes;
+  int? parallelBytes;
+
+  String get transferId => parallelBytes == null ? taskId : '$taskId-parts';
+
   String? subtitleFile;
   DownloadState state;
   double progress;
@@ -158,6 +190,7 @@ class DownloadItem {
     'episodeTitle': episodeTitle,
     'episodeThumb': episodeThumb,
     'sizeBytes': sizeBytes,
+    if (parallelBytes != null) 'parallelBytes': parallelBytes,
     'subtitleFile': subtitleFile,
     'state': state.name,
     'progress': progress,
@@ -182,6 +215,7 @@ class DownloadItem {
         episodeTitle: j['episodeTitle'] as String?,
         episodeThumb: j['episodeThumb'] as String?,
         sizeBytes: (j['sizeBytes'] as num?)?.toInt(),
+        parallelBytes: (j['parallelBytes'] as num?)?.toInt(),
         subtitleFile: j['subtitleFile'] as String?,
         state: DownloadState.values.asNameMap()[j['state']] ?? DownloadState.failed,
         progress: (j['progress'] as num?)?.toDouble() ?? 0,
@@ -200,6 +234,8 @@ class Downloads extends ChangeNotifier {
   final Playback _playback;
   static const _key = 'sabuflix.downloads';
   static const _group = 'sabuflix';
+  static const _chunks = 3;
+  static const _minParallelBytes = 64 * 1024 * 1024;
   static const _folder = 'downloads';
   static const _agent =
       'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36';
@@ -294,7 +330,9 @@ class Downloads extends ChangeNotifier {
       final fd = bd.FileDownloader();
       if (Platform.isWindows) {
         await fd.configure(desktopConfig: [
-          (bd.Config.holdingQueue, (2, 2, 2)),
+          // Dois vídeos e até três partes por vídeo. Cada pai também ocupa
+          // um slot enquanto espera as partes terminarem.
+          (bd.Config.holdingQueue, (2 * (_chunks + 1), 2 * (_chunks + 1), 2)),
           (bd.Config.tempFilePath, (await getTemporaryDirectory()).path),
         ]);
       } else {
@@ -325,12 +363,16 @@ class Downloads extends ChangeNotifier {
         if (Platform.isWindows && !await File(filePath(item)!).exists()) {
           item.state = DownloadState.failed;
           item.progress = 0;
-          await db.deleteRecordWithId(item.taskId);
+          await db.deleteRecordWithId(item.transferId);
         }
         continue;
       }
-      final rec = await db.recordForId(item.taskId);
+      final rec = await db.recordForId(item.transferId);
       if (rec != null) {
+        if (_needsParallelCheck(item, rec.status)) {
+          await _finishParallel(item, rec.status);
+          continue;
+        }
         _applyStatus(item, rec.status);
         if (rec.progress >= 0) item.progress = rec.progress;
       } else if (item.state != DownloadState.failed) {
@@ -356,11 +398,58 @@ class Downloads extends ChangeNotifier {
     if (item.state != DownloadState.running) item.speed = -1;
   }
 
+  bool _needsParallelCheck(DownloadItem item, bd.TaskStatus status) =>
+      item.parallelBytes != null && const {bd.TaskStatus.complete, bd.TaskStatus.failed,
+        bd.TaskStatus.notFound}.contains(status);
+
+  Future<void> _finishParallel(DownloadItem item, bd.TaskStatus status) async {
+    final expectedBytes = item.parallelBytes;
+    if (expectedBytes == null) return;
+    final path = filePath(item);
+    final file = path == null ? null : File(path);
+    var complete = false;
+    if (status == bd.TaskStatus.complete && file != null) {
+      try {
+        complete = await file.length() == expectedBytes;
+      } on FileSystemException {
+        // O tamanho não pôde ser confirmado.
+      }
+    }
+    if (_items[item.taskId] != item || item.parallelBytes != expectedBytes) return;
+    if (complete) {
+      _applyStatus(item, bd.TaskStatus.complete);
+      _save();
+      notifyListeners();
+      return;
+    }
+
+    final previousId = item.transferId;
+    item
+      ..parallelBytes = null
+      ..state = DownloadState.queued
+      ..progress = 0
+      ..speed = -1;
+    _save();
+    notifyListeners();
+    try {
+      if (file != null && await file.exists()) await file.delete();
+      await bd.FileDownloader().database.deleteRecordWithId(previousId);
+    } catch (_) {
+      // O download direto substitui o arquivo ao terminar.
+    }
+    if (_items[item.taskId] == item) await _enqueue(item);
+  }
+
   void _onUpdate(bd.TaskUpdate u) {
-    final item = _items[u.task.taskId];
-    if (item == null) return;
+    final id = u.task.taskId;
+    final item = _items[id] ?? (id.endsWith('-parts') ? _items[id.substring(0, id.length - 6)] : null);
+    if (item == null || item.transferId != id) return;
     switch (u) {
       case bd.TaskStatusUpdate():
+        if (_needsParallelCheck(item, u.status)) {
+          unawaited(_finishParallel(item, u.status));
+          return;
+        }
         _applyStatus(item, u.status);
         _save();
       case bd.TaskProgressUpdate():
@@ -416,6 +505,12 @@ class Downloads extends ChangeNotifier {
       episodeTitle: episode?.title,
       episodeThumb: episode?.thumbnail,
       sizeBytes: option.sizeBytes,
+      parallelBytes: option.acceptsRanges &&
+              (option.sizeBytes ?? 0) >= _minParallelBytes &&
+              !headers.keys.any((key) => key.toLowerCase() == 'range') &&
+              (Platform.isWindows || Platform.isAndroid)
+          ? option.sizeBytes
+          : null,
     );
     _items[taskId] = item;
     _save();
@@ -426,35 +521,61 @@ class Downloads extends ChangeNotifier {
   }
 
   Future<void> _enqueue(DownloadItem item) async {
+    if (!_ready || _items[item.taskId] != item) {
+      if (_items[item.taskId] == item) {
+        _applyStatus(item, bd.TaskStatus.failed);
+        _save();
+        notifyListeners();
+      }
+      return;
+    }
+    final parallel = item.parallelBytes != null;
     var ok = false;
     try {
-      ok =
-          _ready &&
-          await bd.FileDownloader().enqueue(
-            bd.DownloadTask(
-              taskId: item.taskId,
+      final directory = Platform.isWindows ? _dir! : _folder;
+      final base = Platform.isWindows ? bd.BaseDirectory.root : bd.BaseDirectory.applicationDocuments;
+      final task = parallel
+          ? bd.ParallelDownloadTask(
+              taskId: item.transferId,
               url: item.url,
               filename: item.fileName,
               headers: item.headers,
-              directory: Platform.isWindows ? _dir! : _folder,
+              chunks: _chunks,
+              directory: directory,
+              baseDirectory: base,
               allowPause: true,
-              baseDirectory: Platform.isWindows ? bd.BaseDirectory.root : bd.BaseDirectory.applicationDocuments,
+              group: _group,
+              updates: bd.Updates.statusAndProgress,
+              displayName: item.title,
+              metaData: item.videoId,
+            )
+          : bd.DownloadTask(
+              taskId: item.transferId,
+              url: item.url,
+              filename: item.fileName,
+              headers: item.headers,
+              directory: directory,
+              baseDirectory: base,
+              allowPause: true,
               group: _group,
               updates: bd.Updates.statusAndProgress,
               retries: 3,
               displayName: item.title,
               metaData: item.videoId,
               transferHints: const {bd.TransferHint.userInitiated, bd.TransferHint.largeFile},
-            ),
-          );
+            );
+      ok = await bd.FileDownloader().enqueue(task);
     } catch (_) {
       ok = false;
     }
-    if (!ok) {
-      item.state = DownloadState.failed;
-      _save();
-      notifyListeners();
+    if (ok || _items[item.taskId] != item) return;
+    if (parallel) {
+      await _finishParallel(item, bd.TaskStatus.failed);
+      return;
     }
+    _applyStatus(item, bd.TaskStatus.failed);
+    _save();
+    notifyListeners();
   }
 
   Future<void> _askNotifications() async {
@@ -492,8 +613,8 @@ class Downloads extends ChangeNotifier {
   }
 
   Future<bd.Task?> _task(DownloadItem item) async =>
-      await bd.FileDownloader().taskForId(item.taskId) ??
-      (await bd.FileDownloader().database.recordForId(item.taskId))?.task;
+      await bd.FileDownloader().taskForId(item.transferId) ??
+      (await bd.FileDownloader().database.recordForId(item.transferId))?.task;
 
   Future<void> pause(DownloadItem item) async {
     final t = await _task(item);
@@ -508,12 +629,18 @@ class Downloads extends ChangeNotifier {
 
   /// Recomeça um download que falhou, com o mesmo link.
   Future<void> retry(DownloadItem item) async {
+    if (item.isActive || _items[item.taskId] != item) return;
+    if (item.parallelBytes != null) {
+      await bd.FileDownloader().cancelTaskWithId(item.transferId);
+      await _finishParallel(item, bd.TaskStatus.failed);
+      return;
+    }
     item
       ..state = DownloadState.queued
       ..progress = 0;
     notifyListeners();
     try {
-      await bd.FileDownloader().database.deleteRecordWithId(item.taskId);
+      await bd.FileDownloader().database.deleteRecordWithId(item.transferId);
     } catch (_) {}
     await _enqueue(item);
   }
@@ -523,8 +650,8 @@ class Downloads extends ChangeNotifier {
     _save();
     notifyListeners();
     try {
-      await bd.FileDownloader().cancelTaskWithId(item.taskId);
-      await bd.FileDownloader().database.deleteRecordWithId(item.taskId);
+      await bd.FileDownloader().cancelTaskWithId(item.transferId);
+      await bd.FileDownloader().database.deleteRecordWithId(item.transferId);
     } catch (_) {}
     for (final path in [filePath(item), subtitlePath(item)]) {
       if (path == null) continue;

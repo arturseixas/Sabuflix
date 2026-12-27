@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -23,7 +24,11 @@ Map<String, dynamic> stream(String url, String name, {int? size, String desc = '
 };
 
 /// Servidor de mentira: addons + links de vídeo com tamanho real no Content-Range.
-Playback fakePlayback({required List<Map<String, dynamic>> original, List<Map<String, dynamic>> dubbed = const []}) {
+Playback fakePlayback({
+  required List<Map<String, dynamic>> original,
+  List<Map<String, dynamic>> dubbed = const [],
+  Map<String, Future<void>> waits = const {},
+}) {
   final files = <String, int>{
     'https://cdn.test/a.mkv': 4 * gb, // addon diz 4 GB
     'https://cdn.test/b.mkv': (1.5 * gb).round(),
@@ -44,6 +49,7 @@ Playback fakePlayback({required List<Map<String, dynamic>> original, List<Map<St
     }
     if (url == 'https://cdn.test/expired.mkv') return http.Response('<Error/>', 403);
     if (url == 'https://cdn.test/page') return http.Response('<html>', 200, headers: {'content-type': 'text/html'});
+    if (waits[url] case final wait?) await wait;
     final size = files[url];
     if (size != null) {
       return http.Response(
@@ -82,6 +88,26 @@ void main() {
       'https://cdn.test/a.mkv',
     ]);
     expect(list.map((o) => o.sizeLabel), ['900 MB', '1,5 GB', '2,0 GB', '4,0 GB']);
+  });
+
+  test('exibe a versão confirmada enquanto outra ainda está sendo verificada', () async {
+    const fast = 'https://cdn.test/a.mkv';
+    const slow = 'https://cdn.test/c.mkv';
+    final pending = Completer<void>();
+    addTearDown(() {
+      if (!pending.isCompleted) pending.complete();
+    });
+    final first = Completer<List<DownloadOption>>();
+    final playback = fakePlayback(
+      original: [stream(fast, 'HdHub 1080p'), stream(slow, 'HdHub 720p')],
+      waits: {slow: pending.future},
+    );
+    final options = downloadOptions(playback, 'movie', 'tt1', AudioMode.legendado, onOptions: (list, _) {
+      if (!first.isCompleted) first.complete(list);
+    });
+    expect((await first.future).map((o) => o.source.url), [fast]);
+    pending.complete();
+    expect((await options).$1.map((o) => o.source.url), [slow, fast]);
   });
 
   test('downloads dublados: só as versões dubladas, da menor para a maior', () async {
@@ -141,7 +167,7 @@ void main() {
         if (req.url.path.endsWith('.m3u8')) {
           return http.Response('#EXTM3U', 200, headers: {'content-type': 'application/vnd.apple.mpegurl'});
         }
-        return http.Response('xx', 206, headers: {'content-range': 'bytes 0-1/123456789'});
+        return http.Response('xx', 206, headers: {'content-range': 'bytes 0-15/123456789'});
       }),
       addons: const [],
     );
@@ -149,6 +175,7 @@ void main() {
     final file = await c.inspect(s('https://a.test/f.mkv'));
     expect(file.ok, isTrue);
     expect(file.sizeBytes, 123456789);
+    expect(file.acceptsRanges, isTrue);
     expect(file.hls, isFalse);
     final hls = await c.inspect(s('https://a.test/p.m3u8'));
     expect(hls.ok && hls.hls, isTrue);

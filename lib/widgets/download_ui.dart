@@ -54,15 +54,41 @@ class _DownloadSheet extends StatefulWidget {
 }
 
 class _DownloadSheetState extends State<_DownloadSheet> {
-  late Future<(List<DownloadOption>, bool)> _future = _load();
+  List<DownloadOption> _options = const [];
+  bool _dubbedMissing = false;
+  bool _loading = true;
   bool _starting = false;
+  int _search = 0;
 
-  Future<(List<DownloadOption>, bool)> _load() => downloadOptions(
-    Playback.instance,
-    widget.meta.type,
-    widget.episode?.id ?? widget.meta.id,
-    Playback.instance.mode,
-  );
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final search = ++_search;
+    final mode = Playback.instance.mode;
+    void update(List<DownloadOption> options, bool dubbedMissing, {required bool loading}) {
+      if (!mounted || search != _search) return;
+      setState(() {
+        _options = options;
+        _dubbedMissing = dubbedMissing;
+        _loading = loading;
+      });
+    }
+
+    update(const [], false, loading: true);
+    try {
+      final (options, dubbedMissing) = await downloadOptions(
+        Playback.instance, widget.meta.type, widget.episode?.id ?? widget.meta.id, mode,
+        onOptions: (options, dubbedMissing) => update(options, dubbedMissing, loading: true),
+      );
+      update(options, dubbedMissing, loading: false);
+    } catch (_) {
+      update(_options, _dubbedMissing, loading: false);
+    }
+  }
 
   Future<void> _pick(DownloadOption o) async {
     if (_starting) return;
@@ -99,7 +125,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
             child: Row(
               children: [
                 Expanded(child: Text('BAIXAR', style: Sx.title(16))),
-                AudioModeToggle(compact: true, onChanged: (_) => setState(() => _future = _load())),
+                AudioModeToggle(compact: true, onChanged: (_) => _load()),
               ],
             ),
           ),
@@ -113,51 +139,50 @@ class _DownloadSheetState extends State<_DownloadSheet> {
             ),
           ),
           Flexible(
-            child: FutureBuilder<(List<DownloadOption>, bool)>(
-              future: _future,
-              builder: (context, snap) {
-                if (!snap.hasData) {
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 40),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const SizedBox.square(dimension: 26, child: CircularProgressIndicator(strokeWidth: 2)),
-                        const SizedBox(height: 14),
-                        Text('Conferindo tamanhos…', style: Sx.ui(size: 12.5, color: Sx.textSecondary)),
-                      ],
-                    ),
-                  );
-                }
-                final (list, dubbedMissing) = snap.data!;
-                if (list.isEmpty) {
-                  return Padding(
+            child: _options.isEmpty
+                ? Padding(
                     padding: const EdgeInsets.fromLTRB(20, 24, 20, 40),
-                    child: Text(
-                      'Nenhuma versão disponível para baixar agora.',
-                      textAlign: TextAlign.center,
-                      style: Sx.prose(size: 14, color: Sx.textSecondary),
-                    ),
-                  );
-                }
-                return ListView(
-                  shrinkWrap: true,
-                  padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 16),
-                  children: [
-                    if (dubbedMissing)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-                        child: Text(
-                          'Sem versão dublada. Estas são legendadas.',
-                          style: Sx.ui(size: 12.5, color: Sx.textSecondary, weight: FontWeight.w400),
+                    child: _loading
+                        ? const Center(
+                            heightFactor: 1,
+                            child: SizedBox.square(dimension: 26, child: CircularProgressIndicator(strokeWidth: 2)),
+                          )
+                        : Text(
+                            'Nenhuma versão disponível para baixar agora.',
+                            textAlign: TextAlign.center,
+                            style: Sx.prose(size: 14, color: Sx.textSecondary),
+                          ),
+                  )
+                : ListView(
+                    shrinkWrap: true,
+                    padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 16),
+                    children: [
+                      if (_dubbedMissing)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                          child: Text(
+                            'Sem versão dublada. Estas são legendadas.',
+                            style: Sx.ui(size: 12.5, color: Sx.textSecondary, weight: FontWeight.w400),
+                          ),
                         ),
-                      ),
-                    for (final (i, o) in list.indexed)
-                      _OptionTile(option: o, smallest: i == 0, enabled: !_starting, onTap: () => _pick(o)),
-                  ],
-                );
-              },
-            ),
+                      for (final (i, option) in _options.indexed)
+                        _OptionTile(
+                          key: ValueKey(option.source.url),
+                          option: option,
+                          smallest: !_loading && i == 0,
+                          enabled: !_starting,
+                          onTap: () => _pick(option),
+                        ),
+                      if (_loading)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                          child: Text(
+                            'Conferindo outras versões…',
+                            style: Sx.ui(size: 12.5, color: Sx.textSecondary),
+                          ),
+                        ),
+                    ],
+                  ),
           ),
         ],
       ),
@@ -166,7 +191,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
 }
 
 class _OptionTile extends StatelessWidget {
-  const _OptionTile({required this.option, required this.smallest, required this.enabled, required this.onTap});
+  const _OptionTile({super.key, required this.option, required this.smallest, required this.enabled, required this.onTap});
   final DownloadOption option;
   final bool smallest;
   final bool enabled;

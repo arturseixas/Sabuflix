@@ -292,9 +292,11 @@ class AddonClient {
       // Os primeiros bytes dizem o que é de verdade (playlist HLS servida como .txt, página HTML…).
       List<int> head;
       try {
-        head = await res.stream.first.timeout(timeout);
+        final remaining = timeout - sw.elapsed;
+        // O mesmo prazo vale para os cabeçalhos e o primeiro bloco do corpo.
+        head = await res.stream.first.timeout(remaining);
       } catch (_) {
-        head = const [];
+        return const LinkCheck.dead();
       }
       final start = String.fromCharCodes(head.take(16)).trimLeft();
       final type = (res.headers['content-type'] ?? '').toLowerCase();
@@ -315,6 +317,11 @@ class AddonClient {
         ok: true,
         sizeBytes: !hls && size != null && size > 1024 ? size : null,
         hls: hls,
+        acceptsRanges: !hls &&
+            res.statusCode == 206 &&
+            range != null &&
+            RegExp(r'^bytes 0-15/[0-9]+$', caseSensitive: false).hasMatch(range.trim()) &&
+            const {null, 'identity'}.contains(res.headers['content-encoding']),
         latency: sw.elapsed,
       );
     } catch (_) {
@@ -325,11 +332,12 @@ class AddonClient {
 
 /// Resultado do teste de um link.
 class LinkCheck {
-  const LinkCheck({required this.ok, this.sizeBytes, this.hls = false, this.latency = Duration.zero});
-  const LinkCheck.dead() : ok = false, sizeBytes = null, hls = false, latency = Duration.zero;
+  const LinkCheck({required this.ok, this.sizeBytes, this.hls = false, this.acceptsRanges = false, this.latency = Duration.zero});
+  const LinkCheck.dead() : ok = false, sizeBytes = null, hls = false, acceptsRanges = false, latency = Duration.zero;
   final bool ok;
   final int? sizeBytes;
   final bool hls;
+  final bool acceptsRanges;
 
   /// Tempo até o servidor começar a responder.
   final Duration latency;

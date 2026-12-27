@@ -288,6 +288,7 @@ class Playback extends ChangeNotifier {
     String type,
     String id, {
     Duration patience = const Duration(seconds: 4),
+    Duration? deadline,
   }) async {
     final streamAddons = [..._client.byRole(AddonRole.original), ..._client.byRole(AddonRole.dubbed)];
     final subAddons = _client.byRole(AddonRole.subtitles).toList();
@@ -319,9 +320,13 @@ class Playback extends ChangeNotifier {
       patienceOver = true;
       check();
     });
+    final limit = deadline == null ? null : Timer(deadline, () {
+      if (!done.isCompleted) done.complete();
+    });
     if (pending == 0) done.complete();
     await done.future;
     timer.cancel();
+    limit?.cancel();
     // Na ordem dos addons (não na de chegada), para o desempate ser estável.
     return ([for (final l in streams) ...?l], sortSubtitles([for (final l in subs) ...?l]));
   }
@@ -333,7 +338,8 @@ class Playback extends ChangeNotifier {
     String type,
     String id, {
     Duration patience = const Duration(seconds: 8),
-  }) => _fetch(type, id, patience: patience);
+    Duration? deadline,
+  }) => _fetch(type, id, patience: patience, deadline: deadline);
 
   /// Busca e testa as fontes antes do clique em "Assistir", para o play ser imediato.
   void prefetch(String type, String id, {bool indianTitle = false}) =>
