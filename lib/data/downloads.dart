@@ -375,6 +375,9 @@ class Downloads extends ChangeNotifier {
         }
         _applyStatus(item, rec.status);
         if (rec.progress >= 0) item.progress = rec.progress;
+      } else if (item.parallelBytes != null && item.progress >= 1) {
+        // Sem registro, 100% pode significar que o app fechou durante a montagem.
+        await _finishParallel(item, bd.TaskStatus.complete);
       } else if (item.state != DownloadState.failed) {
         final path = filePath(item);
         item.state = path != null && File(path).existsSync() && item.progress >= 1
@@ -475,9 +478,12 @@ class Downloads extends ChangeNotifier {
     final videoId = episode?.id ?? meta.id;
     final existing = forVideo(videoId);
     if (existing != null && existing.state != DownloadState.failed) return existing;
-    if (existing != null) await delete(existing);
+    if (existing != null) {
+      await delete(existing);
+      final replacement = forVideo(videoId);
+      if (replacement != null) return replacement;
+    }
 
-    if (!Platform.isWindows) await _askNotifications();
     final s = option.source;
     final taskId = 'sx${DateTime.now().microsecondsSinceEpoch}';
     final ext =
@@ -515,8 +521,9 @@ class Downloads extends ChangeNotifier {
     _items[taskId] = item;
     _save();
     notifyListeners();
+    if (Platform.isAndroid) await _askNotifications();
     await _enqueue(item);
-    unawaited(_fetchSubtitle(item, meta.type, s));
+    if (_items[taskId] == item) unawaited(_fetchSubtitle(item, meta.type, s));
     return item;
   }
 
