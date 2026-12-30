@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
+import 'cinemeta.dart';
 import 'streams.dart';
 
 /// Papel de cada addon no app. O usuário não vê addons: vê "Legendado" e "Dublado".
@@ -21,6 +22,8 @@ class Addon {
   String get baseUrl => manifestUrl.replaceFirst(RegExp(r'/manifest\.json$'), '');
 
   /// Addons usados pelo app.
+  static const _animeManifest = 'https://animesfhd.org/stremio/manifest.json';
+
   static const defaults = [
     // Fontes no idioma original (configurado para 2160p, 1080p e 720p, do maior para o menor).
     Addon(
@@ -44,7 +47,12 @@ class Addon {
       role: AddonRole.original,
       manifestUrl: 'https://dev.nebulawp.org/stremio/archive.org-addon/manifest.json',
     ),
+    Addon(id: 'showbox', role: AddonRole.original, manifestUrl: 'https://showbox.codiv.dpdns.org/manifest.json'),
+    Addon(id: 'omnistream', role: AddonRole.original, manifestUrl: 'https://omnistream.rolbol.workers.dev/manifest.json'),
+    // A busca é compartilhada, mas as duas edições têm IDs e áudios distintos.
+    Addon(id: 'animesfhd-sub', role: AddonRole.original, manifestUrl: _animeManifest),
     // Fontes dubladas em português.
+    Addon(id: 'animesfhd', role: AddonRole.dubbed, manifestUrl: _animeManifest),
     Addon(
       id: 'froststream',
       role: AddonRole.dubbed,
@@ -111,8 +119,9 @@ class AddonManifest {
 ///   /subtitles/{type}/{id}.json   → { subtitles: [...] }
 /// Para episódios, o id é "tt0903747:1:1" (série:temporada:episódio).
 class AddonClient {
-  AddonClient({http.Client? client, this.addons = Addon.defaults, this.disk}) : _client = client ?? _fastClient();
+  AddonClient({http.Client? client, this.addons = Addon.defaults, this.disk, this.catalog}) : _client = client ?? _fastClient();
 
+  final Cinemeta? catalog;
   static final instance = AddonClient();
 
   /// Conexões ficam abertas por 2 min: o pedido do play reaproveita o TLS já
@@ -181,6 +190,11 @@ class AddonClient {
     final list = json is Map && json['streams'] is List ? json['streams'] as List : const [];
     return list
         .whereType<Map<String, dynamic>>()
+        .where((j) {
+          if (addon.manifestUrl != Addon._animeManifest) return true;
+          final label = (j['title'] ?? '').toString().toLowerCase();
+          return !label.contains(addon.role == AddonRole.dubbed ? 'legendad' : 'dublad');
+        })
         .map((j) => StreamSource.fromJson(j, addonId: addon.id, dubbed: addon.role == AddonRole.dubbed))
         .whereType<StreamSource>()
         .toList();
@@ -207,11 +221,44 @@ class AddonClient {
     return hit == null ? null : _parseSubs(hit);
   }
 
+  // O catálogo do AnimesFHD usa IDs próprios até para episódios.
+  Future<String?> _animeId(Addon addon, String type, String id) async {
+    final parts = id.split(':');
+    if (!parts.first.startsWith('tt') || (type == 'series' && parts.length != 3)) return null;
+    final title = (await (catalog ?? Cinemeta.instance).meta(type, parts.first)).preview;
+    if (!title.genres.any((g) => const {'animation', 'anime', 'animação'}.contains(g.toLowerCase()))) return null;
+    final category = type == 'series' ? 'afhd-populares' : 'afhd-filmes';
+    final query = Uri.encodeComponent(title.name);
+    final result = await _getJson('${addon.baseUrl}/catalog/$type/$category/search=$query.json');
+    String key(String name) => name.toLowerCase().replaceAll(RegExp(r'[\s:.-]+'), '');
+    final dubbed = RegExp(r'\s*\(dublad[oa]\)$', caseSensitive: false);
+    final subbed = RegExp(r'\s*\(legendad[oa]\)$', caseSensitive: false);
+    final matches = (result['metas'] as List).whereType<Map>().where((m) {
+      final name = m['name'] as String? ?? '';
+      if (m['type'] != type || dubbed.hasMatch(name) != (addon.role == AddonRole.dubbed)) return false;
+      return key(name.replaceFirst(dubbed, '').replaceFirst(subbed, '')) == key(title.name);
+    });
+    if (matches.length != 1) return null;
+    final ref = matches.single['id'] as String;
+    if (!ref.startsWith('afhd:')) return null;
+    if (type == 'movie') return ref;
+    final detail = await _getJson('${addon.baseUrl}/meta/series/${Uri.encodeComponent(ref)}.json');
+    for (final video in (detail['meta']['videos'] as List).whereType<Map>()) {
+      if (video['season'].toString() == parts[1] && video['episode'].toString() == parts[2]) {
+        return video['id'] as String?;
+      }
+    }
+    return null;
+  }
+
   /// Fontes tocáveis de um addon. Nunca lança: addon fora do ar vira lista vazia.
   Future<List<StreamSource>> streams(Addon addon, String type, String id) async {
     try {
-      if (!_supports(addon, 'stream', type, id)) return const [];
-      final list = _parseStreams(await _getJson(_streamUrl(addon, type, id), persist: true), addon);
+      final ref = addon.manifestUrl == Addon._animeManifest
+          ? await _animeId(addon, type, id).timeout(const Duration(seconds: 6))
+          : id;
+      if (ref == null || !_supports(addon, 'stream', type, ref)) return const [];
+      final list = _parseStreams(await _getJson(_streamUrl(addon, type, ref), persist: true), addon);
       return list.where((s) => s.matchesEpisode(id) && !(addon.id == 'archive' && s.looksLikeExtra)).toList();
     } catch (_) {
       return const [];
