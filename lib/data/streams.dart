@@ -350,6 +350,7 @@ class StreamSource {
 
   /// Áudio em palavras, para a lista de versões.
   String get audioLabel {
+    if (addonId == 'animesfhd-sub') return 'Legendado';
     if (fromDubbedAddon || dubLanguage == 'pt') return 'Dublado';
     if (foreignDub) return 'Dublado em ${_ptNames[dubLanguage] ?? 'outra língua'}';
     if (foreignHardsub) return 'Original · legenda fixa em ${_ptNames[hardsubLanguage] ?? 'outra língua'}';
