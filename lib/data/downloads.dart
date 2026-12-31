@@ -599,14 +599,16 @@ class Downloads extends ChangeNotifier {
     try {
       final (_, subs) = await _playback.fetchAll(type, item.videoId);
       // A do mesmo lançamento do arquivo baixado (sincronia), já limpa.
-      final best = pickSubtitle(subs, source);
+      final choices = [...source.subtitles, ...subs];
+      final best = pickSubtitle(choices, source);
       if (best == null || _dir == null) return;
-      final text = await SubtitleTexts.load(best.url);
-      if (text == null) return;
+      final result = await SubtitleTexts.loadWithFallback(best, choices, source);
+      if (result == null) return;
+      final (selected, text) = result;
       await Directory(_dir!).create(recursive: true);
       if (!_items.containsKey(item.taskId)) return;
       final stem = Platform.isWindows ? item.fileName.substring(0, item.fileName.lastIndexOf('.')) : item.taskId;
-      final lang = best.lang.replaceAll(RegExp('[^a-zA-Z0-9-]'), '');
+      final lang = selected.lang.replaceAll(RegExp('[^a-zA-Z0-9-]'), '');
       final name = '$stem.$lang.vtt';
       await File('$_dir/$name').writeAsString(text);
       if (!_items.containsKey(item.taskId)) {

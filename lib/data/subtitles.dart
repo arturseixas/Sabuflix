@@ -77,6 +77,11 @@ final _timingRe = RegExp(r'^\s*(\d{1,2}:)?\d{1,2}:\d{2}[.,]\d{1,3}\s*-->\s*(\d{1
 /// o addon põe no começo, sem propaganda e com SRT convertido.
 String cleanSubtitle(String raw) {
   final text = raw.replaceAll('\uFEFF', '').replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+  // O provedor também devolve erros como um VTT válido com HTTP 200.
+  if (RegExp(r'error\s+getting\s+sub(?:title)?\b', caseSensitive: false).hasMatch(text) &&
+      RegExp(r'opensubtitles|sub\s*id\s*:', caseSensitive: false).hasMatch(text)) {
+    return 'WEBVTT\n\n';
+  }
   final blocks = text.split(RegExp(r'\n\s*\n'));
   final cues = <String>[];
   for (final block in blocks) {
@@ -111,6 +116,29 @@ class SubtitleTexts {
       if (t == null) _cache.remove(urlOrPath); // falhou: tenta de novo na próxima
     });
     return future;
+  }
+
+  /// Tenta outra origem no mesmo idioma antes de repetir o provedor.
+  static Future<(SubtitleSource, String)?> loadWithFallback(
+    SubtitleSource first,
+    Iterable<SubtitleSource> choices,
+    StreamSource? video,
+  ) async {
+    final remaining = choices.where((s) => s.lang == first.lang ||
+        (first.isPortuguese && s.isPortuguese)).toList();
+    final hosts = <String>{};
+    String host(SubtitleSource s) => Uri.tryParse(s.url)?.host ?? '';
+    SubtitleSource? next = first;
+    for (var i = 0; i < 5 && next != null; i++) {
+      final sub = next;
+      final text = await load(sub.url).timeout(const Duration(seconds: 6), onTimeout: () => null);
+      if (text != null) return (sub, text);
+      remaining.removeWhere((s) => s.url == sub.url);
+      hosts.add(host(sub));
+      next = pickSubtitle(remaining.where((s) => !hosts.contains(host(s))), video) ??
+          pickSubtitle(remaining, video);
+    }
+    return null;
   }
 
   static void prefetch(String? urlOrPath) {

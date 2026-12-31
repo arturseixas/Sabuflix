@@ -525,14 +525,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final gen = _generation;
     _externalSubUrl = sub.url;
     _subTier = subtitleTier(sub);
-    final text = await SubtitleTexts.load(sub.url);
-    if (!mounted || gen != _generation || _externalSubUrl != sub.url) return;
-    final title = sub.isBrazilian ? 'Português (Brasil)' : languageName(sub.lang);
-    await _player.setSubtitleTrack(
-      text != null
-          ? SubtitleTrack.data(text, title: title, language: sub.lang)
-          : SubtitleTrack.uri(sub.url, title: title, language: sub.lang),
+    final result = await SubtitleTexts.loadWithFallback(
+      sub, [...?_current?.subtitles, ...?_plan?.subtitles], _current,
     );
+    if (!mounted || gen != _generation || _externalSubUrl != sub.url) return;
+    if (result == null) {
+      _externalSubUrl = null;
+      _subTier = 99;
+      if (_userPickedSub) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('Legenda indisponível. Escolha outra opção.')),
+        );
+      }
+      return;
+    }
+    final (selected, text) = result;
+    _externalSubUrl = selected.url;
+    _subTier = subtitleTier(selected);
+    final title = selected.isBrazilian ? 'Português (Brasil)' : languageName(selected.lang);
+    await _player.setSubtitleTrack(SubtitleTrack.data(text, title: title, language: selected.lang));
     if (mounted) setState(() {});
   }
 
