@@ -1,69 +1,28 @@
 name: APK Android
-
-# Compila o APK como artefato de teste.
-#   https://github.com/arturseixas/sabuflix/releases/latest/download/sabuflix.apk
 on:
   push:
-    branches-ignore: ['build/windows-16']
-    paths-ignore: ['**.md']
-  workflow_dispatch:
-
+    branches: [release/android-21-windows-15]
 permissions:
-  contents: read
-
-concurrency:
-  group: apk-${{ github.ref }}
-  cancel-in-progress: true
-
+  actions: read
+  contents: write
 jobs:
-  apk:
+  publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: '3.50.3'
-          cache: true
-
-      - name: Dependências
-        run: flutter pub get
-
-      - name: Análise estática
-        run: flutter analyze --no-fatal-infos
-
-      - name: Testes
-        run: flutter test
-
-      # O download do NDK às vezes chega corrompido no runner ("Error reading Zip
-      # content"); instala antes, com novas tentativas, para a compilação não cair.
-      - name: Android NDK
+      - name: Conferir artefatos e publicar Android 21 e Windows 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          for i in 1 2 3; do
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358" > /dev/null && exit 0
-            echo "Tentativa $i falhou; de novo em 15 s"
-            sleep 15
-          done
-          exit 1
-
-      - name: Compilar APK
-        # Só ARM (todo celular Android); o player (libmpv) deixaria o APK enorme com x86.
-        run: flutter build apk --release --target-platform android-arm,android-arm64 --build-number=${{ github.run_number }} --dart-define=BUILD_NUMBER=${{ github.run_number }}
-
-      - name: Preparar arquivo
-        run: |
-          cp build/app/outputs/flutter-apk/app-release.apk sabuflix.apk
-          ls -lh sabuflix.apk
-          sha256sum sabuflix.apk | tee sabuflix.apk.sha256
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: sabuflix-apk-${{ github.run_number }}
-          path: sabuflix.apk
+          set -eu
+          gh api "repos/$GH_REPO/actions/artifacts/18289295314/zip" > android.zip
+          gh api "repos/$GH_REPO/actions/artifacts/18287663980/zip" > windows.zip
+          echo 'ef4067662c0cbad053b6421dd18a73bcaa42483cac398fcaf32e8f89387cde4f  android.zip' | sha256sum -c
+          echo '2660d20d83731a38bb7cd391aa449517d62ec2891065ee1d270e499d844deb10  windows.zip' | sha256sum -c
+          unzip android.zip sabuflix.apk
+          unzip windows.zip Sabuflix-Setup-x64.exe
+          unzip -tq sabuflix.apk
+          sha256sum sabuflix.apk > sabuflix.apk.sha256
+          notes='Novas fontes de áudio original com Showbox e OmniStream. O AnimesFHD oferece opções dubladas e legendadas quando disponíveis.'
+          gh release create windows-15 Sabuflix-Setup-x64.exe --target 6905797af47630b66854716af7af5f21f4115b8c --latest=false --title 'Sabuflix Windows · build 15' --notes "$notes"
+          gh release create build-21 sabuflix.apk sabuflix.apk.sha256 --target 6ae7e90ba6b0f889014d7d6436f03d94c1dae7fc --latest --title 'Sabuflix — build 21' --notes "$notes"
