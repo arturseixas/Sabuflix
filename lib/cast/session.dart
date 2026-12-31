@@ -213,17 +213,19 @@ class CastController extends ChangeNotifier {
               url: url,
             ),
           );
-          if (c == pick) {
+          if (c == pick || (activeTrack == null && pick != null &&
+              (c.lang == pick.lang || (c.isPortuguese && pick.isPortuguese)))) {
             activeTrack = id;
             vtt = url;
             subtitle = c;
           }
         }
       } else if (pick != null) {
-        final text = await SubtitleTexts.load(pick.url);
-        if (text != null) {
+        final result = await SubtitleTexts.loadWithFallback(pick, [...s.subtitles, ...plan.subtitles], s);
+        if (result != null) {
+          final (selected, text) = result;
           (vtt, srt) = await _relay.subtitleUrls(text, tvHost: tv.host);
-          subtitle = pick;
+          subtitle = selected;
         }
       }
     }
